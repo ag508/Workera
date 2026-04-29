@@ -1,19 +1,20 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { Job } from '../database/entities';
+import { Job, Application, Candidate, Resume } from '../database/entities';
 import { JobsController } from './jobs.controller';
 import { JobsService } from './jobs.service';
+import { ApplicantSearchService } from './applicant-search.service';
 import { AiModule } from '../ai/ai.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Job]),
+    TypeOrmModule.forFeature([Job, Application, Candidate, Resume]),
     AiModule,
     NotificationsModule,
   ],
   controllers: [JobsController],
-  providers: [JobsService],
-  exports: [JobsService],
+  providers: [JobsService, ApplicantSearchService],
+  exports: [JobsService, ApplicantSearchService],
 })
 export class JobsModule {}

@@ -7,8 +7,6 @@ import { Application, ApplicationStatus } from '../database/entities/application
 import { FormSubmission } from '../database/entities/form-submission.entity';
 import { AIResumeParserService, ParsedResumeData, ResumeImportSource } from '../candidates/ai-resume-parser.service';
 import { WorkeraEmailService } from '../email/workera-email.service';
-import { GoogleGenerativeAI } from '@google/generative-ai';
-
 export interface CandidateProfile {
   personalInfo: {
     firstName: string;
@@ -76,7 +74,6 @@ export interface ApplicationFormTemplate {
 @Injectable()
 export class CandidatePortalEnhancedService {
   private readonly logger = new Logger(CandidatePortalEnhancedService.name);
-  private genAI: GoogleGenerativeAI | null = null;
 
   constructor(
     @InjectRepository(CandidateUser)
@@ -89,12 +86,7 @@ export class CandidatePortalEnhancedService {
     private formSubmissionRepository: Repository<FormSubmission>,
     private aiResumeParser: AIResumeParserService,
     private emailService: WorkeraEmailService,
-  ) {
-    const apiKey = process.env.GOOGLE_AI_API_KEY;
-    if (apiKey) {
-      this.genAI = new GoogleGenerativeAI(apiKey);
-    }
-  }
+  ) {}
 
   /**
    * Import resume and parse it using AI

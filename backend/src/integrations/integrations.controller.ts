@@ -441,6 +441,40 @@ export class IntegrationsController {
   }
 
   /**
+   * Get or create the tenant default template
+   * GET /integrations/forms/template/default?tenantId=xxx
+   */
+  @Public()
+  @Get('forms/template/default')
+  async getDefaultTemplate(@Query('tenantId') tenantId: string) {
+    return this.recruitmentFormsService.getOrCreateDefaultTemplate(
+      tenantId || '11111111-1111-1111-1111-111111111111',
+    );
+  }
+
+  /**
+   * Attach a form (template + extra fields) to a job in one call
+   * POST /integrations/forms/for-job
+   */
+  @Post('forms/for-job')
+  async createFormForJob(
+    @Body()
+    body: {
+      tenantId: string;
+      jobId: string;
+      extraFields?: any[];
+      overrides?: any;
+    },
+  ) {
+    return this.recruitmentFormsService.createFormForJob(
+      body.tenantId || '11111111-1111-1111-1111-111111111111',
+      body.jobId,
+      body.extraFields || [],
+      body.overrides || {},
+    );
+  }
+
+  /**
    * Get all forms for tenant
    * GET /integrations/forms?tenantId=xxx
    */
@@ -836,6 +870,52 @@ export class IntegrationsController {
     });
   }
 
+  // NOTE: keep static-segment routes (`/recommended`, `/search`) BEFORE
+  // `/:id` so Nest doesn't match them as a UUID parameter.
+
+  /**
+   * Get AI-powered job recommendations (must come before /:id route)
+   * GET /integrations/candidate/jobs/recommended
+   */
+  @Get('candidate/jobs/recommended')
+  async getJobRecommendationsEarly(
+    @Query('candidateId') candidateId: string,
+    @Query('tenantId') tenantId: string,
+    @Query('limit') limit?: number,
+    @Query('location') location?: string,
+    @Query('jobType') jobType?: string,
+  ) {
+    return this.candidatePortalEnhancedService.getJobRecommendations(
+      candidateId,
+      tenantId,
+      {
+        limit: limit ? parseInt(limit.toString()) : 10,
+        location,
+        jobType,
+      },
+    );
+  }
+
+  /**
+   * AI-powered job search (must come before /:id route)
+   * POST /integrations/candidate/jobs/search
+   */
+  @Public()
+  @Post('candidate/jobs/search')
+  async searchJobsWithAIEarly(
+    @Body() body: {
+      tenantId: string;
+      query: string;
+      candidateId?: string;
+    },
+  ) {
+    return this.candidatePortalEnhancedService.searchJobsWithAI(
+      body.tenantId,
+      body.query,
+      body.candidateId,
+    );
+  }
+
   /**
    * Get job details (public endpoint)
    * GET /integrations/candidate/jobs/:id
@@ -898,49 +978,6 @@ export class IntegrationsController {
     return this.candidatePortalEnhancedService.getEnhancedProfile(
       candidateId,
       tenantId,
-    );
-  }
-
-  /**
-   * Get AI-powered job recommendations
-   * GET /integrations/candidate/jobs/recommended
-   */
-  @Get('candidate/jobs/recommended')
-  async getJobRecommendations(
-    @Query('candidateId') candidateId: string,
-    @Query('tenantId') tenantId: string,
-    @Query('limit') limit?: number,
-    @Query('location') location?: string,
-    @Query('jobType') jobType?: string,
-  ) {
-    return this.candidatePortalEnhancedService.getJobRecommendations(
-      candidateId,
-      tenantId,
-      {
-        limit: limit ? parseInt(limit.toString()) : 10,
-        location,
-        jobType,
-      },
-    );
-  }
-
-  /**
-   * AI-powered job search
-   * POST /integrations/candidate/jobs/search
-   */
-  @Public()
-  @Post('candidate/jobs/search')
-  async searchJobsWithAI(
-    @Body() body: {
-      tenantId: string;
-      query: string;
-      candidateId?: string;
-    },
-  ) {
-    return this.candidatePortalEnhancedService.searchJobsWithAI(
-      body.tenantId,
-      body.query,
-      body.candidateId,
     );
   }
 

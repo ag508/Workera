@@ -118,17 +118,36 @@ export default function CandidateInterviewsPage() {
   const fetchInterviews = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/interviews?tenantId=${tenantId}`);
+      const token = localStorage.getItem('candidateToken');
+      const headers: Record<string, string> = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      // Resolve the signed-in candidate's email from the profile endpoint —
+      // we use it to filter the tenant-wide interviews list to only the ones
+      // tied to this candidate (interviews join via applications -> candidates).
+      const candidateId = localStorage.getItem('candidateId');
+      let myEmail = '';
+      if (candidateId) {
+        const profRes = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL}/integrations/candidate/profile?candidateId=${candidateId}&tenantId=${tenantId}`,
+          { headers }
+        );
+        if (profRes.ok) {
+          const profData = await profRes.json();
+          myEmail = (profData.data || profData).email || '';
+        }
+      }
+
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/interviews?tenantId=${tenantId}`, { headers });
       if (res.ok) {
         const data = await res.json();
         const interviewList = Array.isArray(data) ? data : (data.data || []);
-        // Filter interviews for the current candidate
-        const candidateId = localStorage.getItem('candidateId');
-        const filtered = interviewList.filter((i: Interview) => {
-          // In a real app, you'd filter by candidateId on the backend
-          // For now, we'll show all interviews
-          return true;
-        });
+        const filtered = myEmail
+          ? interviewList.filter((i: any) =>
+              i?.application?.candidate?.email?.toLowerCase() === myEmail.toLowerCase() ||
+              i?.application?.candidateId === candidateId
+            )
+          : [];
         setInterviews(filtered);
       }
     } catch (error) {

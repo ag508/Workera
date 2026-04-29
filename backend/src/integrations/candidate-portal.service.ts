@@ -100,7 +100,7 @@ export class CandidatePortalService {
     dto: RegisterCandidateDto & { otpCode: string },
   ): Promise<CandidateAuthResponse> {
     // Verify OTP
-    const verification = this.otpService.verifyOTP(dto.email, dto.otpCode, 'register');
+    const verification = await this.otpService.verifyOTP(dto.email, dto.otpCode, 'register');
 
     if (!verification.valid) {
       throw new UnauthorizedException(verification.error || 'Invalid verification code');

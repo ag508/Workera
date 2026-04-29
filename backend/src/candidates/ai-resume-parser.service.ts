@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { NvidiaNimService } from '../ai/nvidia-nim.service';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const pdfParse = require('pdf-parse');
@@ -88,17 +88,8 @@ export interface ResumeImportSource {
 @Injectable()
 export class AIResumeParserService {
   private readonly logger = new Logger(AIResumeParserService.name);
-  private genAI: GoogleGenerativeAI | null = null;
-  private readonly modelName: string;
 
-  constructor() {
-    const apiKey = process.env.GOOGLE_AI_API_KEY;
-    this.modelName = process.env.GOOGLE_AI_MODEL || 'gemini-pro';
-    if (apiKey) {
-      this.genAI = new GoogleGenerativeAI(apiKey);
-      this.logger.log(`AI Resume Parser initialized with model: ${this.modelName}`);
-    }
-  }
+  constructor(private readonly nim: NvidiaNimService) {}
 
   /**
    * Parse resume from various sources using AI
@@ -287,108 +278,35 @@ export class AIResumeParserService {
    * Use AI to parse resume text and extract structured data
    */
   async parseResumeWithAI(resumeText: string): Promise<ParsedResumeData> {
-    if (!this.genAI) {
-      this.logger.warn('Google AI not configured, using regex-based parsing');
+    if (!this.nim.isEnabled()) {
+      this.logger.warn('AI not configured, using regex-based parsing');
       return this.parseWithRegex(resumeText);
     }
 
     try {
-      const model = this.genAI.getGenerativeModel({ model: this.modelName });
+      const parsed = await this.nim.chatJSON<any>(
+        'You are an expert resume parser. Return ONLY valid JSON.',
+        `Parse the following resume and return this exact JSON shape:
+{
+  "personalInfo": { "firstName": "", "lastName": "", "email": "", "phone": "", "location": "", "linkedinUrl": "", "githubUrl": "", "portfolioUrl": "" },
+  "summary": "",
+  "totalYearsOfExperience": 0,
+  "experience": [{ "company": "", "position": "", "startDate": "YYYY-MM", "endDate": "YYYY-MM or Present", "isCurrent": false, "duration": "", "location": "", "description": "", "highlights": [] }],
+  "education": [{ "institution": "", "degree": "", "field": "", "startYear": "", "endYear": "", "gpa": "", "honors": "" }],
+  "skills": { "technical": [], "soft": [], "languages": [], "tools": [] },
+  "certifications": [{ "name": "", "issuer": "", "date": "", "credentialId": "" }],
+  "projects": [{ "name": "", "description": "", "technologies": [], "url": "" }]
+}
 
-      const prompt = `
-        Parse the following resume text and extract structured information.
-        Return a JSON object with the following structure:
+Rules: normalize dates to YYYY-MM. isCurrent=true if endDate is "Present"/"Current"/empty. Compute totalYearsOfExperience from experience entries. Missing fields use empty string or empty array.
 
-        {
-          "personalInfo": {
-            "firstName": "",
-            "lastName": "",
-            "email": "",
-            "phone": "",
-            "location": "",
-            "linkedinUrl": "",
-            "githubUrl": "",
-            "portfolioUrl": ""
-          },
-          "summary": "",
-          "totalYearsOfExperience": 0,
-          "experience": [
-            {
-              "company": "",
-              "position": "",
-              "startDate": "YYYY-MM",
-              "endDate": "YYYY-MM or Present",
-              "isCurrent": false,
-              "duration": "X years Y months",
-              "location": "",
-              "description": "",
-              "highlights": []
-            }
-          ],
-          "education": [
-            {
-              "institution": "",
-              "degree": "",
-              "field": "",
-              "startYear": "",
-              "endYear": "",
-              "gpa": "",
-              "honors": ""
-            }
-          ],
-          "skills": {
-            "technical": [],
-            "soft": [],
-            "languages": [],
-            "tools": []
-          },
-          "certifications": [
-            {
-              "name": "",
-              "issuer": "",
-              "date": "",
-              "credentialId": ""
-            }
-          ],
-          "projects": [
-            {
-              "name": "",
-              "description": "",
-              "technologies": [],
-              "url": ""
-            }
-          ]
-        }
-
-        Important instructions:
-        1. Calculate totalYearsOfExperience by summing up all work experience durations.
-           If dates are not explicit, infer from context (e.g., "5+ years experience in X").
-        2. For experience duration, calculate from start and end dates.
-        3. Extract ALL skills mentioned, categorizing them appropriately.
-        4. Parse dates in various formats and normalize to YYYY-MM.
-        5. If information is not available, use empty string or empty array.
-        6. For isCurrent, set to true if endDate contains "Present", "Current", or is empty.
-
-        Resume text:
-        ${resumeText}
-
-        Return ONLY the JSON object, no additional text.
-      `;
-
-      const result = await model.generateContent(prompt);
-      const response = await result.response;
-      const text = response.text();
-
-      // Extract JSON from response
-      const jsonMatch = text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]);
-        return this.validateAndEnhanceData(parsed);
-      }
-
-      return this.parseWithRegex(resumeText);
+Resume:
+${resumeText}`,
+        { maxTokens: 3500 },
+      );
+      return this.validateAndEnhanceData(parsed);
     } catch (error) {
-      this.logger.error('AI parsing failed, falling back to regex', error);
+      this.logger.error(`AI parsing failed, falling back to regex: ${(error as Error).message}`);
       return this.parseWithRegex(resumeText);
     }
   }

@@ -509,6 +509,134 @@ export class RecruitmentFormsService {
     return locationField ? data[locationField.id] : null;
   }
 
+  /**
+   * Workday-style default application fields. Seeded per tenant on first access.
+   */
+  static DEFAULT_FIELDS: FormField[] = [
+    { id: 'firstName', label: 'First Name', type: 'text', required: true, order: 1 },
+    { id: 'lastName', label: 'Last Name', type: 'text', required: true, order: 2 },
+    { id: 'email', label: 'Email Address', type: 'email', required: true, order: 3 },
+    { id: 'phone', label: 'Phone Number', type: 'phone', required: false, order: 4 },
+    { id: 'location', label: 'Current Location', type: 'text', required: false, order: 5 },
+    { id: 'linkedinUrl', label: 'LinkedIn URL', type: 'text', required: false, order: 6 },
+    { id: 'yearsExperience', label: 'Years of Experience', type: 'number', required: true, order: 7 },
+    {
+      id: 'workAuthorization',
+      label: 'Are you authorized to work in the country of the job?',
+      type: 'select',
+      required: true,
+      options: ['Yes', 'No', 'Require sponsorship'],
+      order: 8,
+    },
+    {
+      id: 'relocate',
+      label: 'Are you willing to relocate?',
+      type: 'select',
+      required: false,
+      options: ['Yes', 'No', 'Remote only'],
+      order: 9,
+    },
+    { id: 'coverLetter', label: 'Cover Letter', type: 'textarea', required: false, order: 10 },
+  ];
+
+  /**
+   * Return the tenant's default form template, creating it on first call.
+   */
+  async getOrCreateDefaultTemplate(tenantId: string): Promise<ApplicationForm> {
+    const existing = await this.formRepository.findOne({
+      where: { tenantId, isTemplate: true, isDefault: true },
+    });
+    if (existing) return existing;
+
+    const baseSlug = `__template-default-${tenantId.slice(0, 8)}`;
+    const form = this.formRepository.create({
+      tenantId,
+      title: 'Default Application Form',
+      description: 'Company-wide default template (Workday-style core fields).',
+      fields: [...RecruitmentFormsService.DEFAULT_FIELDS],
+      settings: {
+        allowMultipleSubmissions: false,
+        requireLogin: false,
+        showOtherJobs: true,
+        autoSendConfirmationEmail: true,
+        collectResume: true,
+        collectCoverLetter: false,
+      },
+      slug: baseSlug,
+      isTemplate: true,
+      isDefault: true,
+      isActive: false,
+    });
+    return this.formRepository.save(form);
+  }
+
+  /**
+   * Attach an application form to a job by cloning the tenant default and
+   * appending extra (role-specific) fields. Creates a new form per job.
+   */
+  async createFormForJob(
+    tenantId: string,
+    jobId: string,
+    extraFields: FormField[] = [],
+    overrides: Partial<{
+      title: string;
+      welcomeMessage: string;
+      thankYouMessage: string;
+      collectResume: boolean;
+      collectCoverLetter: boolean;
+    }> = {},
+  ): Promise<ApplicationForm> {
+    const job = await this.jobRepository.findOne({ where: { id: jobId, tenantId } });
+    if (!job) throw new NotFoundException('Job not found');
+
+    const template = await this.getOrCreateDefaultTemplate(tenantId);
+
+    const nextOrder = (template.fields?.length || 0) + 1;
+    const merged: FormField[] = [
+      ...template.fields,
+      ...extraFields.map((f, i) => ({ ...f, order: f.order ?? nextOrder + i })),
+    ];
+
+    const baseSlug = this.generateSlug(
+      overrides.title || `${job.title}-${job.id.slice(0, 6)}`,
+    );
+    let slug = baseSlug;
+    let counter = 1;
+    while (await this.formRepository.findOne({ where: { slug } })) {
+      slug = `${baseSlug}-${counter++}`;
+    }
+
+    const form = this.formRepository.create({
+      tenantId,
+      title: overrides.title || `${job.title} Application`,
+      description: `Application form for ${job.title}`,
+      jobId,
+      fields: merged,
+      settings: {
+        allowMultipleSubmissions: false,
+        requireLogin: false,
+        showOtherJobs: true,
+        autoSendConfirmationEmail: true,
+        collectResume: overrides.collectResume ?? true,
+        collectCoverLetter: overrides.collectCoverLetter ?? false,
+      },
+      slug,
+      isTemplate: false,
+      isDefault: false,
+      welcomeMessage: overrides.welcomeMessage,
+      thankYouMessage: overrides.thankYouMessage,
+      isActive: true,
+    });
+
+    const saved = await this.formRepository.save(form);
+
+    // Link back on the job
+    job.applicationFormId = saved.id;
+    await this.jobRepository.save(job);
+
+    return saved;
+  }
+
   private mapSubmissionStatusToApplicationStatus(status: SubmissionStatus): ApplicationStatus | null {
     const map: Record<SubmissionStatus, ApplicationStatus | null> = {
       [SubmissionStatus.SUBMITTED]: ApplicationStatus.APPLIED,

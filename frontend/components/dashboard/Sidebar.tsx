@@ -26,6 +26,7 @@ import {
   Wallet,
   Search,
   UserPlus,
+  Bookmark,
   ListFilter,
   Mail,
   Bell,
@@ -78,7 +79,7 @@ const navigation: NavItem[] = [
       { name: 'Application Forms', href: '/dashboard/forms' },
     ],
   },
-  { name: 'Shortlists', href: '/dashboard/shortlist', icon: UserPlus },
+  { name: 'Shortlists', href: '/dashboard/shortlist', icon: Bookmark },
   { name: 'Interviews', href: '/dashboard/interviews', icon: Video },
   {
     name: 'Inbox',

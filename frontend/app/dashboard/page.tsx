@@ -50,6 +50,7 @@ interface Job {
   title: string;
   status: string;
   applications?: { id: string }[];
+  viewCount?: number;
 }
 
 interface Interview {

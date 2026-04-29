@@ -2,11 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
 import { Sidebar } from '@/components/dashboard/Sidebar';
 import { RightPanel } from '@/components/dashboard/RightPanel';
 import { WelcomeTutorial } from '@/components/dashboard/WelcomeTutorial';
-import { Bell, Loader2 } from 'lucide-react';
+import { NotificationBell } from '@/components/dashboard/NotificationBell';
+import { Loader2 } from 'lucide-react';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -117,15 +117,8 @@ export default function DashboardLayout({
               <h1 className="text-lg font-semibold text-gray-900">Recruitment Dashboard</h1>
             </div>
 
-            <div className="flex items-center gap-4">
-              {/* Notifications */}
-              <Link
-                href="/dashboard/notifications"
-                className="relative p-2 rounded-xl hover:bg-gray-100 transition-colors"
-              >
-                <Bell className="h-5 w-5 text-gray-500" />
-                <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-primary" />
-              </Link>
+            <div className="flex items-center gap-2">
+              <NotificationBell />
             </div>
           </div>
         </header>

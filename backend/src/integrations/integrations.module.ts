@@ -26,6 +26,7 @@ import { RecruitmentFormsService } from './recruitment-forms.service';
 import { CandidatePortalService } from './candidate-portal.service';
 import { CandidatePortalEnhancedService } from './candidate-portal-enhanced.service';
 import { IntegrationSettingsService } from './integration-settings.service';
+import { VideoMeetingService } from './video-meeting.service';
 import { AIResumeParserService } from '../candidates/ai-resume-parser.service';
 import { AiModule } from '../ai/ai.module';
 
@@ -70,6 +71,7 @@ import { AiModule } from '../ai/ai.module';
     CandidatePortalService,
     CandidatePortalEnhancedService,
     IntegrationSettingsService,
+    VideoMeetingService,
     AIResumeParserService,
   ],
   exports: [
@@ -86,6 +88,7 @@ import { AiModule } from '../ai/ai.module';
     CandidatePortalService,
     CandidatePortalEnhancedService,
     IntegrationSettingsService,
+    VideoMeetingService,
   ],
 })
 export class IntegrationsModule { }

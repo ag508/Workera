@@ -29,6 +29,10 @@ import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
+      // Load the repo-root .env (single source of truth) first, then the
+      // local backend/.env as an override. First file found wins for any
+      // given key, so local can still shadow root for dev-only tweaks.
+      envFilePath: ['../.env', '.env'],
     }),
     // Rate limiting configuration - tiered limits
     ThrottlerModule.forRoot([

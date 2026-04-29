@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { Search, Filter, MoreHorizontal, Mail, Phone, MapPin, FileText, X, Loader2, Star, ChevronDown, Grid, List, Users, SlidersHorizontal, Send } from 'lucide-react';
 import { candidatesService, Candidate } from '@/lib/services/candidates';
@@ -107,10 +108,13 @@ export default function CandidatesPage() {
             Filters
             <ChevronDown className="h-4 w-4" />
           </button>
-          <button className="flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-primary/25 hover:bg-primary/90 transition-colors">
+          <Link
+            href="/dashboard/settings/integrations"
+            className="flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-primary/25 hover:bg-primary/90 transition-colors"
+          >
             <Users className="h-4 w-4" />
             Import Candidates
-          </button>
+          </Link>
         </div>
       </div>
 
@@ -173,9 +177,12 @@ export default function CandidatesPage() {
           <Users className="h-12 w-12 text-gray-300 mb-4" />
           <p className="text-lg font-medium text-gray-900">No candidates found</p>
           <p className="text-sm text-gray-500 mb-4">Import candidates or wait for applications</p>
-          <button className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-white">
+          <Link
+            href="/dashboard/settings/integrations"
+            className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-white"
+          >
             Import Candidates
-          </button>
+          </Link>
         </div>
       )}
 

@@ -1,11 +1,13 @@
 import { Controller, Get, Post, Put, Delete, Body, Param, Query } from '@nestjs/common';
 import { InAppNotificationsService, CreateNotificationDto } from './in-app-notifications.service';
 import { NotificationType } from '../database/entities/notification.entity';
+import { Public } from '../auth/decorators/public.decorator';
 
 @Controller('notifications')
 export class InAppNotificationsController {
   constructor(private readonly notificationsService: InAppNotificationsService) { }
 
+  @Public()
   @Get()
   async getNotifications(
     @Query('tenantId') tenantId: string,
@@ -45,6 +47,7 @@ export class InAppNotificationsController {
     };
   }
 
+  @Public()
   @Put(':id/read')
   async markAsRead(
     @Param('id') id: string,
@@ -61,6 +64,7 @@ export class InAppNotificationsController {
     };
   }
 
+  @Public()
   @Put('mark-all-read')
   async markAllAsRead(
     @Query('tenantId') tenantId: string,

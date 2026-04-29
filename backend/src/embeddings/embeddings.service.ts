@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { NLPService } from '../nlp/nlp.service';
 import { Candidate } from '../database/entities/candidate.entity';
 import { Job } from '../database/entities/job.entity';
+import { PineconeAdapter } from './pinecone.adapter';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -43,6 +44,7 @@ export class EmbeddingsService implements OnModuleInit {
   private readonly persistencePath: string;
   private saveTimeout: NodeJS.Timeout | null = null;
   private isDirty = false;
+  private readonly pinecone: PineconeAdapter | null;
 
   constructor(
     private nlpService: NLPService,
@@ -51,12 +53,20 @@ export class EmbeddingsService implements OnModuleInit {
     @InjectRepository(Job)
     private jobRepository: Repository<Job>,
   ) {
-    // Use data directory for persistence
     const dataDir = process.env.VECTOR_STORE_PATH || path.join(process.cwd(), 'data');
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
     }
     this.persistencePath = path.join(dataDir, 'vector-store.json');
+
+    const pineconeKey = process.env.PINECONE_API_KEY;
+    const pineconeIndex = process.env.PINECONE_INDEX;
+    if (pineconeKey && pineconeIndex) {
+      const adapter = new PineconeAdapter(pineconeKey, pineconeIndex);
+      this.pinecone = adapter.isReady() ? adapter : null;
+    } else {
+      this.pinecone = null;
+    }
   }
 
   /**
@@ -181,17 +191,20 @@ export class EmbeddingsService implements OnModuleInit {
 
       this.vectorStore.set(id, document);
 
-      // Update index
       if (!this.index.has(entityType)) {
         this.index.set(entityType, []);
       }
       this.index.get(entityType)!.push(document);
 
-      // Schedule persistence
       this.scheduleSave();
 
-      this.logger.log(`Added document ${id} to vector store (${entityType})`);
+      if (this.pinecone) {
+        this.pinecone.upsert(document).catch((e) =>
+          this.logger.warn(`Pinecone upsert failed for ${id}: ${e.message}`),
+        );
+      }
 
+      this.logger.log(`Added document ${id} to vector store (${entityType})`);
       return document;
     } catch (error) {
       this.logger.error(`Failed to add document to vector store: ${error.message}`);
@@ -210,7 +223,18 @@ export class EmbeddingsService implements OnModuleInit {
     try {
       const { embedding: queryEmbedding } = await this.nlpService.generateEmbedding(query);
 
-      // Get documents to search
+      if (this.pinecone) {
+        try {
+          const res = await this.pinecone.query(queryEmbedding, entityType, topK);
+          if (res.length > 0) {
+            this.logger.log(`Pinecone returned ${res.length} results for query (top ${topK})`);
+            return res;
+          }
+        } catch (err) {
+          this.logger.warn(`Pinecone query failed, falling back to local store: ${(err as Error).message}`);
+        }
+      }
+
       let documents: VectorDocument[];
       if (entityType) {
         documents = this.index.get(entityType) || [];
@@ -218,7 +242,6 @@ export class EmbeddingsService implements OnModuleInit {
         documents = Array.from(this.vectorStore.values());
       }
 
-      // Calculate similarity scores
       const results = documents.map(doc => ({
         id: doc.id,
         score: this.cosineSimilarity(queryEmbedding, doc.embedding),
@@ -342,8 +365,13 @@ export class EmbeddingsService implements OnModuleInit {
       }
     }
 
-    // Schedule persistence
     this.scheduleSave();
+
+    if (this.pinecone) {
+      this.pinecone
+        .remove(id)
+        .catch((e) => this.logger.warn(`Pinecone remove failed for ${id}: ${e.message}`));
+    }
 
     this.logger.log(`Removed document ${id} from vector store`);
     return true;

@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { GoogleGenerativeAI } from '@google/generative-ai';
-import { ConfigService } from '@nestjs/config';
+import { NvidiaNimService } from '../ai/nvidia-nim.service';
 import { EmbeddingsService, SearchResult } from '../embeddings/embeddings.service';
 import { NLPService } from '../nlp/nlp.service';
 
@@ -33,65 +32,44 @@ export interface SemanticSearchResponse {
 @Injectable()
 export class SemanticSearchService {
   private readonly logger = new Logger(SemanticSearchService.name);
-  private genAI: GoogleGenerativeAI;
 
   constructor(
-    private configService: ConfigService,
-    private embeddingsService: EmbeddingsService,
-    private nlpService: NLPService,
-  ) {
-    const apiKey = this.configService.get<string>('GOOGLE_AI_API_KEY');
-    this.genAI = new GoogleGenerativeAI(apiKey || '');
-  }
+    private readonly nim: NvidiaNimService,
+    private readonly embeddingsService: EmbeddingsService,
+    private readonly nlpService: NLPService,
+  ) {}
 
-  /**
-   * Perform semantic search with optional RAG
-   */
   async search(params: SemanticSearchQuery): Promise<SemanticSearchResponse> {
     const startTime = Date.now();
-
     try {
-      // Analyze query intent
       const queryAnalysis = await this.nlpService.extractQueryIntent(params.query);
-
-      // Perform vector search
       const results = await this.embeddingsService.search(
         params.query,
         params.entityType,
         params.topK || 10,
       );
 
-      // Optionally use RAG for answer generation
       let ragAnswer: RAGResult | undefined;
       if (params.useRAG && results.length > 0) {
         ragAnswer = await this.generateRAGAnswer(params.query, results);
       }
 
       const processingTime = Date.now() - startTime;
-
       this.logger.log(
         `Semantic search completed in ${processingTime}ms: ${results.length} results, RAG: ${!!ragAnswer}`,
       );
 
-      return {
-        results,
-        ragAnswer,
-        queryAnalysis,
-        processingTime,
-      };
+      return { results, ragAnswer, queryAnalysis, processingTime };
     } catch (error) {
-      this.logger.error(`Semantic search failed: ${error.message}`);
+      this.logger.error(`Semantic search failed: ${(error as Error).message}`);
       throw error;
     }
   }
 
-  /**
-   * Find best matching candidates for a job using RAG
-   */
   async findCandidatesForJob(
     jobDescription: string,
     tenantId: string,
-    topK: number = 20,
+    topK = 20,
   ): Promise<SemanticSearchResponse> {
     return this.search({
       query: jobDescription,
@@ -102,13 +80,10 @@ export class SemanticSearchService {
     });
   }
 
-  /**
-   * Find best matching jobs for a candidate using RAG
-   */
   async findJobsForCandidate(
     candidateProfile: string,
     tenantId: string,
-    topK: number = 10,
+    topK = 10,
   ): Promise<SemanticSearchResponse> {
     return this.search({
       query: candidateProfile,
@@ -119,185 +94,100 @@ export class SemanticSearchService {
     });
   }
 
-  /**
-   * Answer questions about candidates/jobs using RAG
-   */
   async answerQuestion(
     question: string,
     context: 'candidates' | 'jobs',
-    tenantId: string,
+    _tenantId: string,
   ): Promise<RAGResult> {
-    try {
-      // Retrieve relevant documents
-      const entityType = context === 'candidates' ? 'candidate' : 'job';
-      const results = await this.embeddingsService.search(question, entityType as any, 5);
-
-      // Generate answer using RAG
-      return this.generateRAGAnswer(question, results);
-    } catch (error) {
-      this.logger.error(`Failed to answer question: ${error.message}`);
-      throw error;
-    }
+    const entityType = context === 'candidates' ? 'candidate' : 'job';
+    const results = await this.embeddingsService.search(question, entityType as any, 5);
+    return this.generateRAGAnswer(question, results);
   }
 
-  /**
-   * RAG: Generate answer based on retrieved context
-   */
-  private async generateRAGAnswer(
-    query: string,
-    retrievedDocs: SearchResult[],
-  ): Promise<RAGResult> {
+  private async generateRAGAnswer(query: string, retrievedDocs: SearchResult[]): Promise<RAGResult> {
+    if (!this.nim.isEnabled() || retrievedDocs.length === 0) {
+      return {
+        answer:
+          retrievedDocs.length === 0
+            ? 'No matching documents found for this query.'
+            : 'AI is not configured; returning raw retrieval results only.',
+        sources: retrievedDocs,
+        confidence: 0,
+        reasoning: 'RAG generator unavailable.',
+      };
+    }
     try {
-      const model = this.genAI.getGenerativeModel({ model: 'gemini-3-pro-preview' });
-
-      // Build context from retrieved documents
       const context = retrievedDocs
-        .map(
-          (doc, idx) =>
-            `[Document ${idx + 1}] (Relevance: ${(doc.score * 100).toFixed(1)}%)\n${doc.text}`,
-        )
+        .map((d, i) => `[Document ${i + 1}] (Relevance: ${(d.score * 100).toFixed(1)}%)\n${d.text}`)
         .join('\n\n');
 
-      const prompt = `
-You are an AI assistant helping with recruitment and candidate matching.
-
-Context (Retrieved Documents):
-${context}
-
-Question: ${query}
-
-Based on the context above, provide a detailed and accurate answer. If the context doesn't contain enough information, say so.
-
-Return your response in JSON format:
-{
-  "answer": "Your detailed answer here",
-  "confidence": 0.85,
-  "reasoning": "Explain why you gave this answer and which documents supported it"
-}
-`;
-
-      const result = await model.generateContent(prompt);
-      const response = await result.response;
-      let responseText = response.text().trim();
-
-      // Extract JSON from response
-      if (responseText.startsWith('```json')) {
-        responseText = responseText.replace(/```json\n?/g, '').replace(/```\n?/g, '');
-      } else if (responseText.startsWith('```')) {
-        responseText = responseText.replace(/```\n?/g, '');
-      }
-
-      const parsed = JSON.parse(responseText);
-
+      const parsed = await this.nim.chatJSON<{ answer: string; confidence: number; reasoning: string }>(
+        'You are a recruitment assistant. Return ONLY valid JSON.',
+        `Context (Retrieved Documents):\n${context}\n\nQuestion: ${query}\n\nBased strictly on the context, answer the question. If insufficient, say so.\n\nJSON:\n{\n  "answer": string,\n  "confidence": number (0-1),\n  "reasoning": string\n}`,
+      );
       return {
         answer: parsed.answer,
         sources: retrievedDocs,
-        confidence: parsed.confidence || 0.5,
+        confidence: parsed.confidence ?? 0.5,
         reasoning: parsed.reasoning || '',
       };
     } catch (error) {
-      this.logger.error(`Failed to generate RAG answer: ${error.message}`);
-
+      this.logger.error(`generateRAGAnswer failed: ${(error as Error).message}`);
       return {
-        answer: 'I apologize, but I encountered an error generating an answer based on the retrieved information.',
+        answer: 'Failed to generate an answer from retrieved context.',
         sources: retrievedDocs,
         confidence: 0,
-        reasoning: error.message,
+        reasoning: (error as Error).message,
       };
     }
   }
 
-  /**
-   * Batch process candidates/jobs for semantic indexing
-   */
-  async batchIndex(
-    entityType: 'candidate' | 'job',
-    tenantId: string,
-  ): Promise<{ indexed: number; errors: number }> {
+  async batchIndex(entityType: 'candidate' | 'job', tenantId: string) {
     try {
-      let indexed: number;
-
-      if (entityType === 'candidate') {
-        indexed = await this.embeddingsService.indexAllCandidates(tenantId);
-      } else {
-        indexed = await this.embeddingsService.indexAllJobs(tenantId);
-      }
-
+      const indexed =
+        entityType === 'candidate'
+          ? await this.embeddingsService.indexAllCandidates(tenantId)
+          : await this.embeddingsService.indexAllJobs(tenantId);
       this.logger.log(`Batch indexed ${indexed} ${entityType}s for tenant ${tenantId}`);
-
       return { indexed, errors: 0 };
     } catch (error) {
-      this.logger.error(`Batch indexing failed: ${error.message}`);
+      this.logger.error(`Batch indexing failed: ${(error as Error).message}`);
       return { indexed: 0, errors: 1 };
     }
   }
 
-  /**
-   * Explain why a candidate matches a job
-   */
-  async explainMatch(
-    candidateText: string,
-    jobText: string,
-  ): Promise<{
-    matchScore: number;
-    explanation: string;
-    strengths: string[];
-    weaknesses: string[];
-  }> {
-    try {
-      const model = this.genAI.getGenerativeModel({ model: 'gemini-3-pro-preview' });
-
-      const prompt = `
-Analyze the match between this candidate and job description.
-
-CANDIDATE:
-${candidateText}
-
-JOB:
-${jobText}
-
-Provide a detailed match analysis in JSON format:
-{
-  "matchScore": 0.85,
-  "explanation": "Overall explanation of the match",
-  "strengths": ["strength 1", "strength 2", "strength 3"],
-  "weaknesses": ["weakness 1", "weakness 2"]
-}
-`;
-
-      const result = await model.generateContent(prompt);
-      const response = await result.response;
-      let responseText = response.text().trim();
-
-      // Extract JSON
-      if (responseText.startsWith('```json')) {
-        responseText = responseText.replace(/```json\n?/g, '').replace(/```\n?/g, '');
-      } else if (responseText.startsWith('```')) {
-        responseText = responseText.replace(/```\n?/g, '');
-      }
-
-      return JSON.parse(responseText);
-    } catch (error) {
-      this.logger.error(`Failed to explain match: ${error.message}`);
-
-      // Calculate basic similarity as fallback
-      const similarity = await this.nlpService.calculateSimilarity(
-        candidateText,
-        jobText,
-      );
-
+  async explainMatch(candidateText: string, jobText: string) {
+    if (!this.nim.isEnabled()) {
+      const similarity = await this.nlpService.calculateSimilarity(candidateText, jobText);
       return {
-        matchScore: similarity,
-        explanation: 'Match score calculated using semantic similarity',
+        matchScore: Math.round(similarity * 100),
+        explanation: 'Heuristic similarity score (AI disabled).',
+        strengths: [],
+        weaknesses: [],
+      };
+    }
+    try {
+      return await this.nim.chatJSON<{
+        matchScore: number;
+        explanation: string;
+        strengths: string[];
+        weaknesses: string[];
+      }>(
+        'Return ONLY valid JSON.',
+        `Analyze the fit between candidate and job. Give matchScore 0-100.\n\nCANDIDATE:\n${candidateText}\n\nJOB:\n${jobText}\n\nJSON:\n{\n  "matchScore": number,\n  "explanation": string,\n  "strengths": [string],\n  "weaknesses": [string]\n}`,
+      );
+    } catch (error) {
+      this.logger.error(`explainMatch failed: ${(error as Error).message}`);
+      const similarity = await this.nlpService.calculateSimilarity(candidateText, jobText);
+      return {
+        matchScore: Math.round(similarity * 100),
+        explanation: 'Heuristic similarity (AI generation failed).',
         strengths: [],
         weaknesses: [],
       };
     }
   }
 
-  /**
-   * Get semantic search statistics
-   */
   getStats() {
     return this.embeddingsService.getStats();
   }

@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Put, Delete, Body, Param, Query } from '@nestjs/common';
 import { JobsService } from './jobs.service';
 import { AiService } from '../ai/ai.service';
+import { ApplicantSearchService, ApplicantFilters } from './applicant-search.service';
 import { JobStatus, Job } from '../database/entities';
 import { Public } from '../auth/decorators/public.decorator';
 
@@ -35,6 +36,7 @@ export class JobsController {
   constructor(
     private readonly jobsService: JobsService,
     private readonly aiService: AiService,
+    private readonly applicantSearch: ApplicantSearchService,
   ) { }
 
   @Public()
@@ -151,5 +153,26 @@ export class JobsController {
       success: !!job,
       data: job,
     };
+  }
+
+  /**
+   * Two-stage AI applicant search.
+   * Body: { filters?, prompt?, topN?, preFilterMax? }
+   */
+  @Post(':id/applicants/ai-search')
+  async aiSearchApplicants(
+    @Param('id') id: string,
+    @Query('tenantId') tenantId: string,
+    @Body()
+    body: {
+      filters?: ApplicantFilters;
+      prompt?: string;
+      topN?: number;
+      preFilterMax?: number;
+    },
+  ) {
+    const tid = tenantId || '11111111-1111-1111-1111-111111111111';
+    const result = await this.applicantSearch.search(tid, id, body || {});
+    return { success: true, data: result };
   }
 }

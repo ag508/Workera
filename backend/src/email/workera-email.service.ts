@@ -1,7 +1,31 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
+import { Resend } from 'resend';
+import { render as renderReactEmail } from '@react-email/render';
+import * as React from 'react';
 import { EMAIL_TEMPLATES, EmailTemplateId } from './email-templates';
+import { REACT_EMAIL_TEMPLATES } from './react-templates';
+import { ResendTemplatesService } from './resend-templates.service';
+
+/** Minimal HTML→text for email plaintext alternatives. */
+function htmlToPlainText(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n\n')
+    .replace(/<\/?[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
 
 export interface SendEmailOptions {
   to: string | string[];
@@ -27,14 +51,49 @@ export interface SendTemplateEmailOptions {
   attachments?: SendEmailOptions['attachments'];
 }
 
+type Provider = 'resend' | 'smtp' | 'none';
+
 @Injectable()
 export class WorkeraEmailService {
   private readonly logger = new Logger(WorkeraEmailService.name);
   private transporter: nodemailer.Transporter | null = null;
-  private readonly isConfigured: boolean;
+  private resend: Resend | null = null;
+  private provider: Provider = 'none';
+  private get isConfigured(): boolean {
+    return this.provider !== 'none';
+  }
 
-  constructor(private configService: ConfigService) {
-    this.isConfigured = this.initializeTransporter();
+  constructor(
+    private configService: ConfigService,
+    @Optional()
+    private readonly resendTemplates?: ResendTemplatesService,
+  ) {
+    this.initializeProvider();
+  }
+
+  /** Pick Resend if an API key is set; otherwise fall back to SMTP. */
+  private initializeProvider(): void {
+    const resendKey = this.configService.get<string>('RESEND_API_KEY');
+    if (resendKey) {
+      try {
+        this.resend = new Resend(resendKey);
+        this.provider = 'resend';
+        const sender = this.getSender();
+        this.logger.log(
+          `Email provider: Resend (from="${sender.name} <${sender.email}>")`,
+        );
+        return;
+      } catch (err) {
+        this.logger.error(
+          `Failed to initialize Resend, falling back to SMTP: ${(err as Error).message}`,
+        );
+      }
+    }
+    if (this.initializeTransporter()) {
+      this.provider = 'smtp';
+    } else {
+      this.provider = 'none';
+    }
   }
 
   /**
@@ -54,19 +113,37 @@ export class WorkeraEmailService {
     }
 
     try {
-      const smtpPort = port || 587;
+      const smtpPort = Number(port) || 587;
+      const secure = smtpPort === 465;
       this.transporter = nodemailer.createTransport({
         host,
         port: smtpPort,
-        secure: smtpPort === 465,
+        secure, // true for 465 (implicit TLS), false for 587 (STARTTLS)
         auth: { user, pass },
-        // For SSL connections
+        requireTLS: !secure, // STARTTLS when not secure
         tls: {
-          rejectUnauthorized: false, // Accept self-signed certs
+          rejectUnauthorized: false, // Accept self-signed/wildcard certs
+          minVersion: 'TLSv1.2',
         },
+        // Generous timeouts — cPanel SMTP on 465 can be slow to greet.
+        connectionTimeout: 20_000,
+        greetingTimeout: 20_000,
+        socketTimeout: 30_000,
+        pool: true,
+        maxConnections: 3,
       });
 
-      this.logger.log(`Email service initialized with SMTP host: ${host}:${smtpPort}`);
+      this.logger.log(`Email service initialized with SMTP host: ${host}:${smtpPort} (secure=${secure})`);
+
+      // Fire-and-forget verify so misconfiguration surfaces with real detail
+      // on boot instead of only when an email is sent.
+      this.transporter
+        .verify()
+        .then(() => this.logger.log('SMTP connection verified'))
+        .catch((err) =>
+          this.logger.warn(`SMTP verify failed: ${err?.message || err}`),
+        );
+
       return true;
     } catch (error) {
       this.logger.error('Failed to initialize email transporter:', error);
@@ -75,13 +152,21 @@ export class WorkeraEmailService {
   }
 
   /**
-   * Get sender information from environment
+   * Get sender information from environment. Supports both RESEND_* and
+   * SMTP_* conventions — the first that's set wins.
    */
   private getSender(): { name: string; email: string } {
-    return {
-      name: this.configService.get<string>('SMTP_FROM_NAME') || 'Workera',
-      email: this.configService.get<string>('SMTP_FROM') || 'noreply@workera.ai',
-    };
+    const name =
+      this.configService.get<string>('RESEND_FROM_NAME') ||
+      this.configService.get<string>('SMTP_FROM_NAME') ||
+      'Workera';
+    const email =
+      this.configService.get<string>('RESEND_FROM') ||
+      this.configService.get<string>('SMTP_FROM') ||
+      // Safe default for dev: Resend's onboarding address delivers to verified
+      // test recipients so new projects work without domain verification.
+      'onboarding@resend.dev';
+    return { name, email };
   }
 
   /**
@@ -90,25 +175,102 @@ export class WorkeraEmailService {
   async sendEmail(options: SendEmailOptions): Promise<{ success: boolean; messageId?: string; error?: string }> {
     const sender = this.getSender();
     const toAddresses = Array.isArray(options.to) ? options.to.join(', ') : options.to;
+    const toArray = Array.isArray(options.to) ? options.to : [options.to];
 
-    // Log email even if not sending
     this.logger.log(`📧 Email: "${options.subject}" to ${toAddresses}`);
 
-    if (!this.isConfigured || !this.transporter) {
-      this.logger.warn('Email not sent (SMTP not configured). Email content logged below:');
+    if (!this.isConfigured) {
+      this.logger.warn('Email not sent (no provider configured). Content:');
       this.logger.debug(`Subject: ${options.subject}`);
       this.logger.debug(`HTML: ${options.html?.substring(0, 500)}...`);
       return { success: true, messageId: 'dev-mode-no-send' };
     }
 
+    // Plain-text fallback (good for deliverability + accessibility).
+    const textBody =
+      options.text ||
+      (options.html ? htmlToPlainText(options.html) : undefined);
+
+    // ---------- Resend ----------
+    if (this.provider === 'resend' && this.resend) {
+      try {
+        const fromAddress = `${sender.name} <${sender.email}>`;
+        const attachments = options.attachments?.map((att) => ({
+          filename: att.filename,
+          content:
+            typeof att.content === 'string'
+              ? att.content
+              : Buffer.from(att.content),
+          contentType: att.contentType,
+        }));
+        const cc = options.cc
+          ? Array.isArray(options.cc)
+            ? options.cc
+            : [options.cc]
+          : undefined;
+        const bcc = options.bcc
+          ? Array.isArray(options.bcc)
+            ? options.bcc
+            : [options.bcc]
+          : undefined;
+
+        const { data, error } = await this.resend.emails.send({
+          from: fromAddress,
+          to: toArray,
+          cc,
+          bcc,
+          subject: options.subject || '(no subject)',
+          html: options.html,
+          text: textBody,
+          replyTo: options.replyTo || sender.email,
+          attachments,
+          headers: {
+            'X-Mailer': 'Workera/1.0',
+            'List-Unsubscribe': `<mailto:${sender.email}?subject=unsubscribe>`,
+            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+          },
+        });
+        if (error) {
+          this.logger.error(`❌ Resend send failed: ${error.message}`);
+          return { success: false, error: error.message };
+        }
+        this.logger.log(`✅ Email sent via Resend: ${data?.id}`);
+        return { success: true, messageId: data?.id };
+      } catch (err: any) {
+        this.logger.error(`❌ Resend threw: ${err?.message || err}`);
+        return { success: false, error: err?.message || String(err) };
+      }
+    }
+
+    // ---------- SMTP (nodemailer fallback) ----------
+    if (!this.transporter) {
+      return { success: false, error: 'No email transport configured' };
+    }
     try {
+      const fromAddress = `"${sender.name}" <${sender.email}>`;
       const mailOptions: nodemailer.SendMailOptions = {
-        from: `"${sender.name}" <${sender.email}>`,
+        from: fromAddress,
         to: toAddresses,
         subject: options.subject,
-        text: options.text,
+        text: textBody,
         html: options.html,
-        replyTo: options.replyTo,
+        replyTo: options.replyTo || sender.email,
+        // Envelope (MAIL FROM) matches header From so SPF aligns.
+        envelope: {
+          from: sender.email,
+          to: toAddresses,
+        },
+        // Generate a Message-ID from our sending domain so Gmail treats the
+        // message as coming from a stable source.
+        messageId: `<${Date.now()}.${Math.random().toString(36).slice(2)}@${sender.email.split('@')[1]}>`,
+        date: new Date(),
+        headers: {
+          'X-Mailer': 'Workera/1.0',
+          'Auto-Submitted': 'auto-generated',
+          // One-click unsubscribe (helps inbox placement). Safe for dev.
+          'List-Unsubscribe': `<mailto:${sender.email}?subject=unsubscribe>`,
+          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+        },
       };
 
       if (options.cc) {
@@ -147,7 +309,6 @@ export class WorkeraEmailService {
       return { success: false, error: `Template not found: ${options.templateId}` };
     }
 
-    // Add default URLs if not provided
     const data = {
       ...options.data,
       privacyUrl: options.data.privacyUrl || 'https://workera.ai/privacy',
@@ -155,23 +316,56 @@ export class WorkeraEmailService {
       unsubscribeUrl: options.data.unsubscribeUrl || 'https://workera.ai/unsubscribe',
     };
 
-    // Process template variables
-    let subject = template.subject;
-    let htmlContent = template.htmlContent;
+    // Interpolate subject locally (Resend templates don't carry the subject).
+    const subject = this.interpolate(template.subject, data);
 
-    for (const [key, value] of Object.entries(data)) {
-      const regex = new RegExp(`{{${key}}}`, 'g');
-      subject = subject.replace(regex, value?.toString() || '');
-      htmlContent = htmlContent.replace(regex, value?.toString() || '');
+    // Fast path: Resend provider + a synced Resend template ID → send via the
+    // stored template (Resend renders server-side using its own engine).
+    const resendId =
+      this.provider === 'resend' && this.resendTemplates?.isReady()
+        ? this.resendTemplates.getTemplateId(options.templateId)
+        : null;
+
+    if (this.provider === 'resend' && this.resend && resendId) {
+      return this.sendViaResendTemplate({
+        to: options.to,
+        cc: options.cc,
+        bcc: options.bcc,
+        subject,
+        templateId: resendId,
+        variables: data,
+        attachments: options.attachments,
+      });
     }
 
-    // Handle conditional blocks {{#if variable}}...{{/if}}
-    htmlContent = htmlContent.replace(
-      /{{#if (\w+)}}([\s\S]*?){{\/if}}/g,
-      (match, variable, content) => {
-        return data[variable] ? content : '';
-      },
-    );
+    // Fallback: render the React-Email template locally (branded design).
+    // If no React template exists for this ID, fall back to legacy HTML.
+    let htmlContent: string;
+    const reactTmpl = (REACT_EMAIL_TEMPLATES as any)[options.templateId];
+    if (reactTmpl) {
+      try {
+        const raw = await renderReactEmail(
+          React.createElement(reactTmpl.Component, {}),
+          { pretty: false },
+        );
+        htmlContent = this.interpolate(raw, data);
+      } catch (err) {
+        this.logger.warn(
+          `React render failed for ${options.templateId}, using legacy HTML: ${(err as Error).message}`,
+        );
+        htmlContent = this.interpolate(template.htmlContent, data);
+        htmlContent = htmlContent.replace(
+          /{{#if (\w+)}}([\s\S]*?){{\/if}}/g,
+          (_m, variable, content) => (data[variable] ? content : ''),
+        );
+      }
+    } else {
+      htmlContent = this.interpolate(template.htmlContent, data);
+      htmlContent = htmlContent.replace(
+        /{{#if (\w+)}}([\s\S]*?){{\/if}}/g,
+        (_m, variable, content) => (data[variable] ? content : ''),
+      );
+    }
 
     return this.sendEmail({
       to: options.to,
@@ -181,6 +375,73 @@ export class WorkeraEmailService {
       bcc: options.bcc,
       attachments: options.attachments,
     });
+  }
+
+  private interpolate(text: string, data: Record<string, any>): string {
+    return text.replace(/\{\{\s*([A-Za-z0-9_\.]+)\s*\}\}/g, (_m, key) =>
+      data[key] !== undefined && data[key] !== null ? String(data[key]) : '',
+    );
+  }
+
+  private async sendViaResendTemplate(opts: {
+    to: string | string[];
+    cc?: string | string[];
+    bcc?: string | string[];
+    subject: string;
+    templateId: string;
+    variables: Record<string, any>;
+    attachments?: SendEmailOptions['attachments'];
+  }): Promise<{ success: boolean; messageId?: string; error?: string }> {
+    if (!this.resend) {
+      return { success: false, error: 'Resend client not initialized' };
+    }
+    const sender = this.getSender();
+    const toArray = Array.isArray(opts.to) ? opts.to : [opts.to];
+    const cc = opts.cc ? (Array.isArray(opts.cc) ? opts.cc : [opts.cc]) : undefined;
+    const bcc = opts.bcc ? (Array.isArray(opts.bcc) ? opts.bcc : [opts.bcc]) : undefined;
+
+    // Resend expects string values only; coerce all non-strings.
+    const variables: Record<string, string> = {};
+    for (const [k, v] of Object.entries(opts.variables)) {
+      variables[k] = v === undefined || v === null ? '' : String(v);
+    }
+
+    const attachments = opts.attachments?.map((att) => ({
+      filename: att.filename,
+      content: typeof att.content === 'string' ? att.content : Buffer.from(att.content),
+      contentType: att.contentType,
+    }));
+
+    try {
+      this.logger.log(`📧 Template email: "${opts.subject}" to ${toArray.join(', ')} via Resend template ${opts.templateId}`);
+      const { data, error } = await (this.resend.emails.send as any)({
+        from: `${sender.name} <${sender.email}>`,
+        to: toArray,
+        cc,
+        bcc,
+        subject: opts.subject,
+        replyTo: sender.email,
+        template: {
+          id: opts.templateId,
+          variables,
+        },
+        attachments,
+        headers: {
+          'X-Mailer': 'Workera/1.0',
+          'List-Unsubscribe': `<mailto:${sender.email}?subject=unsubscribe>`,
+          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+        },
+      });
+      if (error) {
+        this.logger.error(`❌ Resend template send failed: ${error.message}`);
+        return { success: false, error: error.message };
+      }
+      this.logger.log(`✅ Template email sent via Resend: ${data?.id}`);
+      return { success: true, messageId: data?.id };
+    } catch (err: any) {
+      this.logger.error(`❌ Resend template threw: ${err?.message || err}`);
+      return { success: false, error: err?.message || String(err) };
+    }
   }
 
   // ============================================================================

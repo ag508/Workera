@@ -72,6 +72,14 @@ export class ApplicationForm {
   @Column({ default: 0 })
   submissionCount: number;
 
+  /** Flag a tenant-default template; used when a job has no explicit form. */
+  @Column({ default: false })
+  isTemplate: boolean;
+
+  /** If true, this template is bundled with every new job. */
+  @Column({ default: false })
+  isDefault: boolean;
+
   @OneToMany(() => FormSubmission, submission => submission.form)
   submissions: FormSubmission[];
 

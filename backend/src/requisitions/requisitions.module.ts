@@ -14,6 +14,7 @@ import {
   Position,
   BusinessUnit,
 } from '../database/entities/requisitions';
+import { Job } from '../database/entities/job.entity';
 import { RequisitionsController } from './requisitions.controller';
 import { RequisitionsService } from './requisitions.service';
 import { ApprovalWorkflowService } from './approval-workflow.service';
@@ -37,6 +38,8 @@ import { RequisitionAuditService } from './requisition-audit.service';
       Location,
       Position,
       BusinessUnit,
+      // Downstream entities we create from approved requisitions
+      Job,
     ]),
   ],
   controllers: [RequisitionsController],

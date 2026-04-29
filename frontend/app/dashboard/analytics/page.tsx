@@ -174,14 +174,45 @@ const quarterlyTrends = [
   { quarter: 'Q4 2024', applications: 2847, hires: 68, costPerHire: 3650 },
 ];
 
+const DATE_RANGES = ['Today', 'This Week', 'This Month', 'This Quarter', 'This Year'];
+
 export default function AnalyticsPage() {
   const [dateRange, setDateRange] = useState('This Month');
+  const [showDateMenu, setShowDateMenu] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [dashboardMetrics, setDashboardMetrics] = useState<any>(null);
   const [hiringFunnel, setHiringFunnel] = useState<any[]>(pipelineData);
   const [jobPerformance, setJobPerformance] = useState<any[]>(topJobs);
   const tenantId = getTenantId();
+
+  const handleExport = () => {
+    const rows: string[][] = [['Section', 'Metric', 'Value']];
+    if (dashboardMetrics) {
+      for (const [key, value] of Object.entries(dashboardMetrics)) {
+        if (value === null || typeof value === 'object') continue;
+        rows.push(['Overview', key, String(value)]);
+      }
+    }
+    for (const stage of hiringFunnel) {
+      rows.push(['Hiring Funnel', stage.stage, String(stage.count)]);
+    }
+    for (const job of jobPerformance) {
+      rows.push(['Job Performance', job.title, `${job.applications} applications, ${job.daysOpen} days open`]);
+    }
+    const csv = rows
+      .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `workera-analytics-${dateRange.toLowerCase().replace(/\s+/g, '-')}-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 
   useEffect(() => {
     fetchAnalytics();
@@ -204,13 +235,19 @@ export default function AnalyticsPage() {
 
       if (funnelRes.ok) {
         const data = await funnelRes.json();
-        if (data.data && data.data.length > 0) {
-          const colors = ['bg-blue-500', 'bg-indigo-500', 'bg-purple-500', 'bg-pink-500', 'bg-emerald-500', 'bg-green-500'];
-          setHiringFunnel(data.data.map((item: any, i: number) => ({
-            stage: item.status || item.stage,
-            count: item.count || 0,
-            color: colors[i % colors.length],
-          })));
+        // Backend may return either an array of {stage,count} or an object
+        // mapping {applied: 3, screening: 1, ...}. Normalize both shapes.
+        const colors = ['bg-blue-500', 'bg-indigo-500', 'bg-purple-500', 'bg-pink-500', 'bg-emerald-500', 'bg-green-500'];
+        const stages: { stage: string; count: number }[] = Array.isArray(data?.data)
+          ? data.data.map((item: any) => ({ stage: item.status || item.stage, count: item.count || 0 }))
+          : data?.data && typeof data.data === 'object'
+            ? Object.entries(data.data).map(([stage, count]) => ({
+                stage: stage.charAt(0).toUpperCase() + stage.slice(1),
+                count: Number(count) || 0,
+              }))
+            : [];
+        if (stages.length) {
+          setHiringFunnel(stages.map((s, i) => ({ ...s, color: colors[i % colors.length] })));
         }
       }
 
@@ -218,10 +255,10 @@ export default function AnalyticsPage() {
         const data = await jobsRes.json();
         if (data.data && data.data.length > 0) {
           setJobPerformance(data.data.map((job: any) => ({
-            title: job.title,
-            applications: job.applicationCount || job.applications || 0,
-            status: job.status === 'POSTED' ? 'Active' : job.status,
-            daysOpen: job.daysOpen || Math.floor((Date.now() - new Date(job.createdAt).getTime()) / 86400000),
+            title: job.jobTitle || job.title,
+            applications: job.applicationsCount ?? job.applicationCount ?? job.applications ?? 0,
+            status: job.status === 'POSTED' ? 'Active' : job.status || 'Active',
+            daysOpen: job.daysOpen || (job.createdAt ? Math.floor((Date.now() - new Date(job.createdAt).getTime()) / 86400000) : 0),
           })));
         }
       }
@@ -286,11 +323,36 @@ export default function AnalyticsPage() {
         </div>
         <div className="flex items-center gap-3">
           <div className="relative">
-            <button className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">
+            <button
+              onClick={() => setShowDateMenu((v) => !v)}
+              className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
+            >
               <Calendar className="h-4 w-4 text-gray-500" />
               {dateRange}
               <ChevronDown className="h-4 w-4 text-gray-400" />
             </button>
+            {showDateMenu && (
+              <div
+                className="absolute right-0 mt-2 w-44 rounded-xl border border-gray-200 bg-white shadow-lg z-20 py-1"
+                onMouseLeave={() => setShowDateMenu(false)}
+              >
+                {DATE_RANGES.map((r) => (
+                  <button
+                    key={r}
+                    onClick={() => {
+                      setDateRange(r);
+                      setShowDateMenu(false);
+                    }}
+                    className={cn(
+                      'w-full text-left px-4 py-2 text-sm hover:bg-gray-50',
+                      r === dateRange ? 'text-primary font-semibold' : 'text-gray-700'
+                    )}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <button
             onClick={handleRefresh}
@@ -299,7 +361,10 @@ export default function AnalyticsPage() {
             <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
             Refresh
           </button>
-          <button className="flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary/90 transition-colors shadow-lg shadow-primary/25">
+          <button
+            onClick={handleExport}
+            className="flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary/90 transition-colors shadow-lg shadow-primary/25"
+          >
             <Download className="h-4 w-4" />
             Export
           </button>

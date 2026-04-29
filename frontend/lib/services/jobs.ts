@@ -15,6 +15,12 @@ export interface Job {
   createdAt: string;
   updatedAt: string;
   applicantCount?: number;
+  applications?: Array<{ id: string; status?: string }>;
+  viewCount?: number;
+  salary?: string | { min?: number; max?: number; currency?: string };
+  department?: string;
+  experience?: string;
+  postedAt?: string;
 }
 
 export interface CreateJobDto {

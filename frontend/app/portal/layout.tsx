@@ -54,7 +54,13 @@ export default function PortalLayout({ children }: { children: React.ReactNode }
 
   const fetchUserProfile = async (candidateId: string) => {
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/candidates/${candidateId}?tenantId=${tenantId}`);
+      const token = localStorage.getItem('candidateToken');
+      const headers: Record<string, string> = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/integrations/candidate/profile?candidateId=${candidateId}&tenantId=${tenantId}`,
+        { headers }
+      );
       if (res.ok) {
         const data = await res.json();
         const profile = data.data || data;

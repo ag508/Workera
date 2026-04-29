@@ -12,9 +12,14 @@ export interface Candidate {
   resumeText?: string;
   matchScore?: number;
   createdAt: string;
+  updatedAt?: string;
   // UI helper props
   status?: string;
   avatarUrl?: string;
+  title?: string;
+  experience?: string | number;
+  education?: string;
+  resumeUrl?: string;
 }
 
 export const candidatesService = {

@@ -233,10 +233,16 @@ export default function CandidateDashboard() {
   const fetchDashboardData = async () => {
     const candidateId = localStorage.getItem('candidateId');
 
+    const token = typeof window !== 'undefined' ? localStorage.getItem('candidateToken') : null;
+    const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+
     try {
       // Fetch user profile for name and profile strength
       if (candidateId) {
-        const profileRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/candidates/${candidateId}?tenantId=${tenantId}`);
+        const profileRes = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL}/integrations/candidate/profile?candidateId=${candidateId}&tenantId=${tenantId}`,
+          { headers: authHeaders }
+        );
         if (profileRes.ok) {
           const profileData = await profileRes.json();
           const profile = profileData.data || profileData;
@@ -293,8 +299,10 @@ export default function CandidateDashboard() {
         }
       }
 
-      // Fetch jobs for recommendations
-      const jobsRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/jobs?tenantId=${tenantId}`);
+      // Fetch recommended jobs for this candidate
+      const jobsRes = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/integrations/candidate/jobs/recommended?candidateId=${candidateId}&tenantId=${tenantId}&limit=3`
+      );
       if (jobsRes.ok) {
         const jobsData = await jobsRes.json();
         const jobs = jobsData.data || jobsData;
@@ -305,7 +313,7 @@ export default function CandidateDashboard() {
             company: job.company || 'Company',
             location: job.location || 'Remote',
             salary: job.salary || 'Competitive',
-            matchScore: Math.floor(Math.random() * 15) + 85,
+            matchScore: job.matchScore ?? Math.floor(Math.random() * 15) + 85,
           }));
           setRecommendedJobs(formattedJobs);
         }

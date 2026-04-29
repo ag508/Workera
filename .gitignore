@@ -42,3 +42,7 @@ Thumbs.db
 # Misc
 *.tsbuildinfo
 .eslintcache
+.claude/
+
+# Backend runtime data (generated caches; seed scripts are tracked)
+backend/data/*.json

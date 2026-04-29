@@ -177,7 +177,7 @@ export class UsersService {
       type: 'user',
     };
 
-    const secret = process.env.JWT_SECRET || 'workera-jwt-secret-change-in-production';
+    const secret = process.env.JWT_SECRET || 'workera-jwt-dev-secret';
     return this.jwtService.sign(payload, {
       secret,
       expiresIn: '8h',
@@ -232,7 +232,7 @@ export class UsersService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    const verification = this.otpService.verifyOTP(dto.email, dto.otpCode, 'login');
+    const verification = await this.otpService.verifyOTP(dto.email, dto.otpCode, 'login');
 
     if (!verification.valid) {
       throw new UnauthorizedException(verification.error || 'Invalid OTP');
@@ -278,7 +278,7 @@ export class UsersService {
     dto: RegisterUserDto & { otpCode: string },
   ): Promise<UserAuthResponse> {
     // Verify OTP first
-    const verification = this.otpService.verifyOTP(dto.email, dto.otpCode, 'register');
+    const verification = await this.otpService.verifyOTP(dto.email, dto.otpCode, 'register');
 
     if (!verification.valid) {
       throw new UnauthorizedException(verification.error || 'Invalid verification code');
@@ -363,7 +363,7 @@ export class UsersService {
     newPassword: string,
     tenantId: string,
   ): Promise<{ success: boolean; message: string }> {
-    const verification = this.otpService.verifyOTP(email, otpCode, 'password-reset');
+    const verification = await this.otpService.verifyOTP(email, otpCode, 'password-reset');
 
     if (!verification.valid) {
       throw new UnauthorizedException(verification.error || 'Invalid reset code');

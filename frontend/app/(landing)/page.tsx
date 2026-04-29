@@ -462,8 +462,8 @@ const interviewHireAnimation = {
 };
 
 // Animation variants
-const fadeInUp = { hidden: { opacity: 0, y: 30 }, visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: 'easeOut' } } };
-const staggerContainer = { hidden: { opacity: 0 }, visible: { opacity: 1, transition: { staggerChildren: 0.1, delayChildren: 0.2 } } };
+const fadeInUp: import('framer-motion').Variants = { hidden: { opacity: 0, y: 30 }, visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: 'easeOut' } } };
+const staggerContainer: import('framer-motion').Variants = { hidden: { opacity: 0 }, visible: { opacity: 1, transition: { staggerChildren: 0.1, delayChildren: 0.2 } } };
 
 function AnimatedNumber({ value, suffix = '' }: { value: number; suffix?: string }) {
   const [count, setCount] = useState(0);
@@ -602,7 +602,7 @@ export default function Home() {
             <Link href="#pricing" className="text-sm font-medium text-gray-600 hover:text-primary transition-colors">Pricing</Link>
           </div>
           <div className="hidden items-center gap-4 md:flex">
-            <Link href="/portal/login" className="text-sm font-medium text-gray-600 hover:text-primary transition-colors">Sign In</Link>
+            <Link href="/sign-in" className="text-sm font-medium text-gray-600 hover:text-primary transition-colors">Sign In</Link>
             <Link href="/get-started" className="btn-primary text-sm">Start Free Trial</Link>
           </div>
           <button onClick={() => setMobileMenuOpen(!mobileMenuOpen)} className="md:hidden p-2">
@@ -616,7 +616,7 @@ export default function Home() {
               <Link href="#requisitions" className="block text-gray-600 hover:text-primary">Requisitions</Link>
               <Link href="#how-it-works" className="block text-gray-600 hover:text-primary">How it Works</Link>
               <Link href="#pricing" className="block text-gray-600 hover:text-primary">Pricing</Link>
-              <Link href="/portal/login" className="block text-gray-600 hover:text-primary">Sign In</Link>
+              <Link href="/sign-in" className="block text-gray-600 hover:text-primary">Sign In</Link>
               <Link href="/get-started" className="btn-primary block text-center">Start Free Trial</Link>
             </div>
           </motion.div>

@@ -20,6 +20,7 @@ import {
 import { ApprovalWorkflowService } from './approval-workflow.service';
 import { BudgetValidationService } from './budget-validation.service';
 import { RequisitionAuditService } from './requisition-audit.service';
+import { Job, JobStatus } from '../database/entities/job.entity';
 
 export interface CreateRequisitionDto {
   tenantId: string;
@@ -94,6 +95,8 @@ export class RequisitionsService {
     private readonly costCenterRepository: Repository<CostCenter>,
     @InjectRepository(HiringTeamMember)
     private readonly hiringTeamRepository: Repository<HiringTeamMember>,
+    @InjectRepository(Job)
+    private readonly jobRepository: Repository<Job>,
     private readonly approvalWorkflowService: ApprovalWorkflowService,
     private readonly budgetValidationService: BudgetValidationService,
     private readonly auditService: RequisitionAuditService,
@@ -347,6 +350,10 @@ export class RequisitionsService {
         approvedAt: new Date(),
         updatedBy: userId,
       });
+
+      // Materialize approved requisition as a draft Job so a recruiter can
+      // attach a form and publish it to job boards.
+      await this.createDraftJobFromRequisition(tenantId, id);
     } else {
       await this.requisitionRepository.update(id, {
         currentApprovalLevel: result.nextLevel,
@@ -667,5 +674,44 @@ export class RequisitionsService {
     });
 
     await this.hiringTeamRepository.save(teamMember);
+  }
+
+  // ============================================================================
+  // REQUISITION -> JOB MATERIALIZATION
+  // ============================================================================
+
+  /**
+   * When a requisition is fully approved, create a DRAFT Job linked to it.
+   * The recruiter can then attach a form and publish. Safe to call more than
+   * once — returns the existing job if already created.
+   */
+  async createDraftJobFromRequisition(tenantId: string, requisitionId: string): Promise<Job> {
+    const existing = await this.jobRepository.findOne({
+      where: { requisitionId, tenantId },
+    });
+    if (existing) return existing;
+
+    const req = await this.findById(tenantId, requisitionId);
+    const slug = `${(req.jobTitle || 'job').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 60)}-${req.id.slice(0, 8)}`;
+
+    const job = this.jobRepository.create({
+      tenantId,
+      title: req.jobTitle,
+      description: req.jobDescription || '',
+      company: '',
+      status: JobStatus.DRAFT,
+      requirements: req.qualifications || [],
+      skills: req.skills || [],
+      location: (req as any).location?.name || undefined,
+      salaryMin: req.salaryMin ?? undefined,
+      salaryMax: req.salaryMax ?? undefined,
+      currency: req.currency || 'USD',
+      department: (req as any).department?.name || undefined,
+      workModel: req.workModel as any,
+      slug,
+      requisitionId: req.id,
+      viewCount: 0,
+    });
+    return this.jobRepository.save(job);
   }
 }

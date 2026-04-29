@@ -1,9 +1,10 @@
-import { Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, Logger, Inject, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Interview, InterviewStatus, InterviewType, Application } from '../database/entities';
 import { NotificationsService } from '../notifications/notifications.service';
 import { WorkeraEmailService } from '../email/workera-email.service';
+import { VideoMeetingService, VideoPlatform } from '../integrations/video-meeting.service';
 
 @Injectable()
 export class InterviewsService {
@@ -16,6 +17,8 @@ export class InterviewsService {
     private applicationRepository: Repository<Application>,
     private notificationsService: NotificationsService,
     private emailService: WorkeraEmailService,
+    @Inject(forwardRef(() => VideoMeetingService))
+    private videoMeetingService: VideoMeetingService,
   ) { }
 
   async scheduleInterview(data: {
@@ -28,6 +31,7 @@ export class InterviewsService {
     notes?: string;
     interviewerId?: string;
     tenantId: string;
+    videoPlatform?: VideoPlatform;
   }): Promise<Interview> {
     // Verify application exists and belongs to tenant
     const application = await this.applicationRepository.findOne({
@@ -39,13 +43,42 @@ export class InterviewsService {
       throw new NotFoundException('Application not found');
     }
 
+    // If a video platform is requested and no explicit meeting link was
+    // provided, provision one via the adapter.
+    let meetingLink = data.meetingLink;
+    let videoMeetingId: string | undefined;
+    let videoMetadata: Record<string, any> | undefined;
+    const videoPlatform = data.videoPlatform
+      || (data.type === InterviewType.VIDEO || data.type === InterviewType.TECHNICAL ? 'zoom' : undefined);
+
+    if (!meetingLink && videoPlatform && videoPlatform !== 'in_person') {
+      try {
+        const meeting = await this.videoMeetingService.createMeeting({
+          platform: videoPlatform,
+          title: `${application.job.title} — Interview`,
+          startISO: new Date(data.scheduledAt).toISOString(),
+          durationMinutes: data.durationMinutes || 60,
+          attendeeEmails: [application.candidate.email],
+          tenantId: data.tenantId,
+        });
+        meetingLink = meeting.joinUrl;
+        videoMeetingId = meeting.meetingId;
+        videoMetadata = meeting.metadata;
+      } catch (err) {
+        this.logger.warn(`Video meeting provisioning failed: ${(err as Error).message}`);
+      }
+    }
+
     // Create interview
     const interview = this.interviewRepository.create({
       applicationId: data.applicationId,
       type: data.type,
       scheduledAt: data.scheduledAt,
       durationMinutes: data.durationMinutes || 60,
-      meetingLink: data.meetingLink,
+      meetingLink,
+      videoPlatform,
+      videoMeetingId,
+      videoMetadata,
       location: data.location,
       notes: data.notes,
       interviewerId: data.interviewerId,

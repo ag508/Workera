@@ -67,6 +67,15 @@ export class Interview {
   meetingLink: string;
 
   @Column({ nullable: true })
+  videoPlatform: string; // 'zoom' | 'teams' | 'webex' | 'google_meet' | 'in_person'
+
+  @Column({ nullable: true })
+  videoMeetingId: string;
+
+  @Column({ type: 'simple-json', nullable: true })
+  videoMetadata: Record<string, any>;
+
+  @Column({ nullable: true })
   location: string;
 
   @Column({ type: 'text', nullable: true })

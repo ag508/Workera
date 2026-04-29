@@ -1,7 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Job, Candidate, Application, Interview, ApplicationStatus, InterviewStatus, JobStatus } from '../database/entities';
+import {
+  Job,
+  Candidate,
+  Application,
+  Interview,
+  ApplicationStatus,
+  InterviewStatus,
+  JobStatus,
+} from '../database/entities';
 
 export interface DashboardMetrics {
   totalJobs: number;
@@ -291,5 +299,130 @@ export class AnalyticsService {
     });
 
     return Object.entries(dailyCounts).map(([date, count]) => ({ date, count }));
+  }
+
+  /**
+   * Oracle-style conversion rates per pipeline stage.
+   * Applied → Screening → Shortlisted → Interview → Offer → Hired.
+   */
+  async getConversionRates(tenantId: string, jobId?: string) {
+    const funnel = await this.getHiringFunnelMetrics(tenantId, jobId);
+    // Applications sit in exactly one status at a time. Build a CUMULATIVE
+    // count per stage (everyone at or past that stage) so conversion rates
+    // never exceed 100%.
+    const applied =
+      funnel.applied + funnel.screening + funnel.shortlisted + funnel.interview + funnel.offer + funnel.hired;
+    const screening =
+      funnel.screening + funnel.shortlisted + funnel.interview + funnel.offer + funnel.hired;
+    const shortlisted = funnel.shortlisted + funnel.interview + funnel.offer + funnel.hired;
+    const interview = funnel.interview + funnel.offer + funnel.hired;
+    const offer = funnel.offer + funnel.hired;
+    const hired = funnel.hired;
+
+    const pct = (num: number, den: number) =>
+      den === 0 ? 0 : Math.round((num / den) * 1000) / 10;
+    return [
+      { stage: 'Applied → Screening', from: applied, to: screening, rate: pct(screening, applied) },
+      { stage: 'Screening → Shortlisted', from: screening, to: shortlisted, rate: pct(shortlisted, screening) },
+      { stage: 'Shortlisted → Interview', from: shortlisted, to: interview, rate: pct(interview, shortlisted) },
+      { stage: 'Interview → Offer', from: interview, to: offer, rate: pct(offer, interview) },
+      { stage: 'Offer → Hired', from: offer, to: hired, rate: pct(hired, offer) },
+    ];
+  }
+
+  /** Source-of-hire: breakdown of applications by `aiAnalysis.source` metadata. */
+  async getSourceOfHire(tenantId: string) {
+    const apps = await this.applicationRepository
+      .createQueryBuilder('application')
+      .leftJoin('application.job', 'job')
+      .where('job.tenantId = :tenantId', { tenantId })
+      .getMany();
+    const counts: Record<string, { applications: number; hired: number }> = {};
+    for (const a of apps) {
+      const src = (a.aiAnalysis as any)?.source || 'Direct';
+      if (!counts[src]) counts[src] = { applications: 0, hired: 0 };
+      counts[src].applications += 1;
+      if (a.status === ApplicationStatus.HIRED) counts[src].hired += 1;
+    }
+    const total = apps.length || 1;
+    return Object.entries(counts)
+      .map(([source, c]) => ({
+        source,
+        applications: c.applications,
+        hired: c.hired,
+        share: Math.round((c.applications / total) * 1000) / 10,
+      }))
+      .sort((a, b) => b.applications - a.applications);
+  }
+
+  /**
+   * Requisition aging buckets (how long open requisitions have been active).
+   * Requires requisitions module data; safe if unavailable.
+   */
+  async getRequisitionAging(tenantId: string) {
+    const jobs = await this.jobRepository.find({
+      where: { tenantId, status: JobStatus.POSTED },
+    });
+    const now = Date.now();
+    const buckets = [
+      { range: '0-7 days', count: 0 },
+      { range: '8-14 days', count: 0 },
+      { range: '15-30 days', count: 0 },
+      { range: '31-60 days', count: 0 },
+      { range: '60+ days', count: 0 },
+    ];
+    for (const j of jobs) {
+      const days = Math.floor((now - new Date(j.createdAt).getTime()) / 86_400_000);
+      if (days <= 7) buckets[0].count += 1;
+      else if (days <= 14) buckets[1].count += 1;
+      else if (days <= 30) buckets[2].count += 1;
+      else if (days <= 60) buckets[3].count += 1;
+      else buckets[4].count += 1;
+    }
+    return buckets;
+  }
+
+  /** Offer acceptance rate. */
+  async getOfferAcceptanceRate(tenantId: string) {
+    const offers = await this.applicationRepository
+      .createQueryBuilder('application')
+      .leftJoin('application.job', 'job')
+      .where('job.tenantId = :tenantId', { tenantId })
+      .andWhere('application.status IN (:...statuses)', {
+        statuses: [ApplicationStatus.OFFER, ApplicationStatus.HIRED, ApplicationStatus.REJECTED],
+      })
+      .getMany();
+
+    const offered = offers.length;
+    const hired = offers.filter((a) => a.status === ApplicationStatus.HIRED).length;
+    const rate = offered === 0 ? 0 : Math.round((hired / offered) * 1000) / 10;
+    return { offered, hired, acceptanceRate: rate };
+  }
+
+  /**
+   * Cost-per-hire, estimated from linked requisition salary midpoints when
+   * present, scaled by a 25% recruiting overhead. Honest heuristic — for
+   * proper analytics you'd pipe in ATS+finance data.
+   */
+  async getCostPerHire(tenantId: string) {
+    const hired = await this.applicationRepository
+      .createQueryBuilder('application')
+      .leftJoinAndSelect('application.job', 'job')
+      .where('job.tenantId = :tenantId', { tenantId })
+      .andWhere('application.status = :status', { status: ApplicationStatus.HIRED })
+      .getMany();
+
+    if (hired.length === 0) return { averageUsd: 0, totalHires: 0 };
+
+    const sum = hired.reduce((acc, app) => {
+      const job = app.job as any;
+      const mid =
+        (job?.salaryMin && job?.salaryMax) ? (Number(job.salaryMin) + Number(job.salaryMax)) / 2 : 0;
+      return acc + mid * 0.25; // 25% recruiting overhead heuristic
+    }, 0);
+    return {
+      averageUsd: Math.round(sum / hired.length),
+      totalHires: hired.length,
+    };
   }
 }

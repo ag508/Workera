@@ -3,6 +3,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, IsNull } from 'typeorm';
 import { Message } from '../database/entities/message.entity';
 import { NotificationsService } from '../notifications/notifications.service';
+import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
+import { NotificationType } from '../database/entities/notification.entity';
 import { WorkeraEmailService } from '../email/workera-email.service';
 
 export interface CreateMessageDto {
@@ -37,6 +39,7 @@ export class MessagesService {
     @InjectRepository(Message)
     private messageRepository: Repository<Message>,
     private notificationsService: NotificationsService,
+    private inApp: InAppNotificationsService,
     private emailService: WorkeraEmailService,
   ) {}
 
@@ -53,6 +56,24 @@ export class MessagesService {
     });
 
     const savedMessage = await this.messageRepository.save(message);
+
+    // In-app notification for the recipient (visible in the bell + right panel)
+    try {
+      await this.inApp.create({
+        tenantId: dto.tenantId,
+        type: NotificationType.MESSAGE,
+        title: `Message from ${dto.senderName}`,
+        description: savedMessage.preview || dto.subject,
+        link: `/portal/inbox?messageId=${savedMessage.id}`,
+        metadata: {
+          messageId: savedMessage.id,
+          candidateId: dto.candidateId,
+          subject: dto.subject,
+        },
+      });
+    } catch (err) {
+      this.logger.warn(`In-app notification failed: ${(err as Error).message}`);
+    }
 
     // Send email notification if requested
     if (dto.sendEmailNotification !== false) {

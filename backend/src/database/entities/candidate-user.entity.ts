@@ -53,7 +53,7 @@ export class CandidateUser {
   @Column({ default: false })
   isEmailVerified: boolean;
 
-  @Column({ type: 'datetime', nullable: true })
+  @Column({ type: 'timestamp', nullable: true })
   emailVerifiedAt: Date;
 
   @Column({ nullable: true })
@@ -72,7 +72,7 @@ export class CandidateUser {
   @Column({ default: false })
   onboardingCompleted: boolean;
 
-  @Column({ type: 'datetime', nullable: true })
+  @Column({ type: 'timestamp', nullable: true })
   onboardingCompletedAt: Date;
 
   // Tutorial dismissed

@@ -28,9 +28,8 @@ const baseTemplate = (content: string, previewText: string = '') => `
     .wrapper { width: 100%; background-color: #f3f4f6; padding: 40px 20px; }
     .container { max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); }
     .header { background: linear-gradient(135deg, #10B981 0%, #059669 100%); padding: 32px 40px; text-align: center; }
-    .logo { display: flex; align-items: center; justify-content: center; gap: 12px; }
-    .logo-icon { width: 48px; height: 48px; background-color: rgba(255,255,255,0.2); border-radius: 12px; display: flex; align-items: center; justify-content: center; }
-    .logo-text { font-size: 28px; font-weight: 700; color: #ffffff; letter-spacing: -0.5px; }
+    .logo-icon { width: 56px; height: 56px; border-radius: 14px; display: inline-block; vertical-align: middle; box-shadow: 0 4px 14px rgba(0,0,0,0.15); }
+    .logo-text { font-size: 28px; font-weight: 700; color: #ffffff; letter-spacing: -0.5px; vertical-align: middle; margin-left: 12px; display: inline-block; line-height: 56px; }
     .content { padding: 40px; }
     .footer { background-color: #f9fafb; padding: 24px 40px; text-align: center; border-top: 1px solid #e5e7eb; }
     .footer p { margin: 0; font-size: 12px; color: #6b7280; line-height: 1.6; }
@@ -65,16 +64,8 @@ const baseTemplate = (content: string, previewText: string = '') => `
   <div class="wrapper">
     <div class="container">
       <div class="header">
-        <div class="logo">
-          <div class="logo-icon">
-            <svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <path d="M14 2L2 8L14 14L26 8L14 2Z" fill="white" opacity="0.9"/>
-              <path d="M2 20L14 26L26 20" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M2 14L14 20L26 14" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </div>
-          <span class="logo-text">Workera</span>
-        </div>
+        <img src="https://raw.githubusercontent.com/ag508/Workera/main/frontend/public/images/brand/Workera_logo_icon.png" alt="Workera" width="56" height="56" class="logo-icon" />
+        <span class="logo-text">Workera</span>
       </div>
       <div class="content">
         ${content}

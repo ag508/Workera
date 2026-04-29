@@ -236,28 +236,29 @@ export default function CandidateProfilePage() {
     setSaved(false);
 
     const candidateId = localStorage.getItem('candidateId');
+    const token = localStorage.getItem('candidateToken');
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
 
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/candidates/${candidateId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          firstName: profile.firstName,
-          lastName: profile.lastName,
-          phone: profile.phone,
-          location: profile.location,
-          skills: profile.skills,
-          summary: profile.summary,
-          experience: profile.experience,
-          education: profile.education,
-          certifications: profile.certifications,
-          projects: profile.projects,
-          linkedin: profile.linkedin,
-          github: profile.github,
-          portfolio: profile.portfolio,
-          tenantId,
-        }),
-      });
+      const res = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/integrations/candidate/profile?candidateId=${candidateId}&tenantId=${tenantId}`,
+        {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({
+            firstName: profile.firstName,
+            lastName: profile.lastName,
+            phone: profile.phone,
+            location: profile.location,
+            skills: profile.skills,
+            bio: profile.summary,
+            linkedinUrl: profile.linkedin,
+            githubUrl: profile.github,
+            portfolioUrl: profile.portfolio,
+          }),
+        }
+      );
 
       if (!res.ok) {
         throw new Error('Failed to save profile');

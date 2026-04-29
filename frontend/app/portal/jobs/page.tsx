@@ -128,8 +128,8 @@ const searchSuggestions = [
 ];
 
 export default function JobBoardPage() {
-  const [jobs, setJobs] = useState<any[]>(demoJobs);
-  const [loading, setLoading] = useState(false);
+  const [jobs, setJobs] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [isAISearch, setIsAISearch] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -186,16 +186,20 @@ export default function JobBoardPage() {
   };
 
   const fetchJobs = async () => {
+    setLoading(true);
     try {
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/integrations/candidate/jobs?tenantId=${tenantId}&limit=20`);
       if (res.ok) {
         const data = await res.json();
-        if (data.jobs && data.jobs.length > 0) {
-          setJobs(data.jobs);
-        }
+        const list = (data.jobs || data.data || []) as any[];
+        setJobs(list);
+      } else {
+        // If the backend is not reachable, fall back to demo content rather than leaving the page blank.
+        setJobs(demoJobs);
       }
     } catch (error) {
       console.error('Failed to fetch jobs', error);
+      setJobs(demoJobs);
     } finally {
       setLoading(false);
     }

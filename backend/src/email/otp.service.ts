@@ -1,185 +1,143 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository, LessThan } from 'typeorm';
+import { Otp, OtpPurpose } from '../database/entities/otp.entity';
 import { WorkeraEmailService } from './workera-email.service';
-
-interface OTPEntry {
-  code: string;
-  email: string;
-  expiresAt: Date;
-  attempts: number;
-  verified: boolean;
-}
 
 @Injectable()
 export class OTPService {
   private readonly logger = new Logger(OTPService.name);
-  private readonly otpStore: Map<string, OTPEntry> = new Map();
   private readonly OTP_LENGTH = 6;
   private readonly OTP_EXPIRY_MINUTES = 10;
   private readonly MAX_ATTEMPTS = 3;
 
-  constructor(private emailService: WorkeraEmailService) {
-    // Clean up expired OTPs every 5 minutes
+  constructor(
+    private emailService: WorkeraEmailService,
+    @InjectRepository(Otp) private otpRepo: Repository<Otp>,
+  ) {
     setInterval(() => this.cleanupExpiredOTPs(), 5 * 60 * 1000);
   }
 
-  /**
-   * Generate a random OTP code
-   */
   private generateCode(): string {
-    const digits = '0123456789';
     let code = '';
     for (let i = 0; i < this.OTP_LENGTH; i++) {
-      code += digits.charAt(Math.floor(Math.random() * digits.length));
+      code += Math.floor(Math.random() * 10).toString();
     }
     return code;
   }
 
-  /**
-   * Generate an OTP key for storage
-   */
-  private getOTPKey(email: string, purpose: string): string {
-    return `${email.toLowerCase()}:${purpose}`;
-  }
-
-  /**
-   * Send OTP to user email
-   */
   async sendOTP(
     email: string,
     userName: string,
-    purpose: 'login' | 'register' | 'password-reset' | 'email-verification' = 'login',
+    purpose: OtpPurpose = 'login',
   ): Promise<{ success: boolean; expiresIn: number; error?: string }> {
     const code = this.generateCode();
-    const key = this.getOTPKey(email, purpose);
+    const normEmail = email.toLowerCase();
     const expiresAt = new Date(Date.now() + this.OTP_EXPIRY_MINUTES * 60 * 1000);
 
-    // Store OTP
-    this.otpStore.set(key, {
-      code,
-      email: email.toLowerCase(),
-      expiresAt,
-      attempts: 0,
-      verified: false,
-    });
+    await this.otpRepo.delete({ email: normEmail, purpose });
+    await this.otpRepo.save(
+      this.otpRepo.create({
+        email: normEmail,
+        purpose,
+        code,
+        expiresAt,
+        attempts: 0,
+        verified: false,
+      }),
+    );
 
     this.logger.log(`OTP generated for ${email} (${purpose}): ${code}`);
-
-    // Send email
-    const result = await this.emailService.sendOTP(email, userName, code, this.OTP_EXPIRY_MINUTES);
-
+    const result = await this.emailService.sendOTP(
+      email,
+      userName,
+      code,
+      this.OTP_EXPIRY_MINUTES,
+    );
+    // In development, don't fail the request if SMTP is unavailable — the OTP
+    // is logged above and can be used directly. In production, surface the error.
     if (!result.success) {
-      return { success: false, expiresIn: 0, error: result.error };
+      if (process.env.NODE_ENV === 'production') {
+        return { success: false, expiresIn: 0, error: result.error };
+      }
+      this.logger.warn(
+        `[dev] Email delivery failed (${result.error}); OTP still valid from the log above.`,
+      );
     }
-
     return { success: true, expiresIn: this.OTP_EXPIRY_MINUTES * 60 };
   }
 
-  /**
-   * Verify OTP code
-   */
-  verifyOTP(
+  async verifyOTP(
     email: string,
     code: string,
-    purpose: 'login' | 'register' | 'password-reset' | 'email-verification' = 'login',
-  ): { valid: boolean; error?: string } {
-    const key = this.getOTPKey(email, purpose);
-    const entry = this.otpStore.get(key);
-
+    purpose: OtpPurpose = 'login',
+  ): Promise<{ valid: boolean; error?: string }> {
+    const normEmail = email.toLowerCase();
+    const entry = await this.otpRepo.findOne({
+      where: { email: normEmail, purpose },
+      order: { createdAt: 'DESC' },
+    });
     if (!entry) {
       return { valid: false, error: 'No OTP found. Please request a new code.' };
     }
-
-    // Check if already verified
     if (entry.verified) {
-      return { valid: false, error: 'OTP has already been used. Please request a new code.' };
+      return { valid: false, error: 'OTP has already been used.' };
     }
-
-    // Check expiration
     if (new Date() > entry.expiresAt) {
-      this.otpStore.delete(key);
-      return { valid: false, error: 'OTP has expired. Please request a new code.' };
+      await this.otpRepo.delete({ id: entry.id });
+      return { valid: false, error: 'OTP has expired.' };
     }
-
-    // Check attempts
     if (entry.attempts >= this.MAX_ATTEMPTS) {
-      this.otpStore.delete(key);
+      await this.otpRepo.delete({ id: entry.id });
       return { valid: false, error: 'Too many attempts. Please request a new code.' };
     }
-
-    // Verify code
     if (entry.code !== code) {
-      entry.attempts++;
-      this.logger.warn(`Invalid OTP attempt for ${email} (attempt ${entry.attempts}/${this.MAX_ATTEMPTS})`);
+      entry.attempts += 1;
+      await this.otpRepo.save(entry);
       return {
         valid: false,
         error: `Invalid code. ${this.MAX_ATTEMPTS - entry.attempts} attempts remaining.`,
       };
     }
-
-    // Mark as verified
     entry.verified = true;
-    this.logger.log(`OTP verified for ${email}`);
-
-    // Clean up after successful verification
-    setTimeout(() => this.otpStore.delete(key), 5000);
-
+    await this.otpRepo.save(entry);
+    setTimeout(() => {
+      this.otpRepo.delete({ id: entry.id }).catch(() => undefined);
+    }, 5000);
     return { valid: true };
   }
 
-  /**
-   * Check if user has a pending OTP
-   */
-  hasPendingOTP(
-    email: string,
-    purpose: 'login' | 'register' | 'password-reset' | 'email-verification' = 'login',
-  ): boolean {
-    const key = this.getOTPKey(email, purpose);
-    const entry = this.otpStore.get(key);
-    return entry !== undefined && new Date() < entry.expiresAt && !entry.verified;
+  async hasPendingOTP(email: string, purpose: OtpPurpose = 'login'): Promise<boolean> {
+    const entry = await this.otpRepo.findOne({
+      where: { email: email.toLowerCase(), purpose, verified: false },
+      order: { createdAt: 'DESC' },
+    });
+    return !!entry && new Date() < entry.expiresAt;
   }
 
-  /**
-   * Get remaining time for OTP
-   */
-  getOTPTimeRemaining(
-    email: string,
-    purpose: 'login' | 'register' | 'password-reset' | 'email-verification' = 'login',
-  ): number {
-    const key = this.getOTPKey(email, purpose);
-    const entry = this.otpStore.get(key);
-    if (!entry || new Date() > entry.expiresAt) {
-      return 0;
-    }
+  async getOTPTimeRemaining(email: string, purpose: OtpPurpose = 'login'): Promise<number> {
+    const entry = await this.otpRepo.findOne({
+      where: { email: email.toLowerCase(), purpose },
+      order: { createdAt: 'DESC' },
+    });
+    if (!entry || new Date() > entry.expiresAt) return 0;
     return Math.floor((entry.expiresAt.getTime() - Date.now()) / 1000);
   }
 
-  /**
-   * Clean up expired OTPs
-   */
-  private cleanupExpiredOTPs(): void {
-    const now = new Date();
-    let cleaned = 0;
-
-    for (const [key, entry] of this.otpStore.entries()) {
-      if (now > entry.expiresAt || entry.verified) {
-        this.otpStore.delete(key);
-        cleaned++;
-      }
-    }
-
-    if (cleaned > 0) {
-      this.logger.log(`Cleaned up ${cleaned} expired OTPs`);
-    }
+  async invalidateOTP(email: string, purpose: OtpPurpose = 'login'): Promise<void> {
+    await this.otpRepo.delete({ email: email.toLowerCase(), purpose });
   }
 
-  /**
-   * Invalidate OTP for user
-   */
-  invalidateOTP(
-    email: string,
-    purpose: 'login' | 'register' | 'password-reset' | 'email-verification' = 'login',
-  ): void {
-    const key = this.getOTPKey(email, purpose);
-    this.otpStore.delete(key);
+  private async cleanupExpiredOTPs(): Promise<void> {
+    try {
+      const { affected } = await this.otpRepo.delete({
+        expiresAt: LessThan(new Date()),
+      });
+      if (affected && affected > 0) {
+        this.logger.log(`Cleaned up ${affected} expired OTPs`);
+      }
+    } catch (err) {
+      this.logger.warn(`OTP cleanup failed: ${(err as Error).message}`);
+    }
   }
 }

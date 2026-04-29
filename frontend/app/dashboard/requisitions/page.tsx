@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import {
@@ -20,91 +20,89 @@ import {
   Eye,
   Edit,
   Copy,
-  Trash2,
   Briefcase,
   ArrowRight,
-  Send
+  Loader2,
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { cn, getTenantId } from '@/lib/utils';
 
-// Mock data for requisitions
-const requisitions = [
-  {
-    id: 'REQ-2024-001',
-    title: 'Senior Software Engineer',
-    department: 'Engineering',
-    location: 'San Francisco, CA',
-    headcount: 2,
-    status: 'PENDING_APPROVAL',
-    priority: 'HIGH',
-    hiringManager: 'John Smith',
-    recruiter: 'Sarah Johnson',
-    salaryRange: '$150,000 - $180,000',
-    createdAt: '2024-12-18',
-    approvalLevel: 2,
-    totalLevels: 3,
-  },
-  {
-    id: 'REQ-2024-002',
-    title: 'Product Manager',
-    department: 'Product',
-    location: 'Remote',
-    headcount: 1,
-    status: 'APPROVED',
-    priority: 'NORMAL',
-    hiringManager: 'Emily Chen',
-    recruiter: 'Mike Brown',
-    salaryRange: '$130,000 - $160,000',
-    createdAt: '2024-12-15',
-    approvalLevel: 3,
-    totalLevels: 3,
-  },
-  {
-    id: 'REQ-2024-003',
-    title: 'UX Designer',
-    department: 'Design',
-    location: 'New York, NY',
-    headcount: 1,
-    status: 'DRAFT',
-    priority: 'NORMAL',
-    hiringManager: 'Lisa Park',
-    recruiter: null,
-    salaryRange: '$100,000 - $130,000',
-    createdAt: '2024-12-20',
-    approvalLevel: 0,
-    totalLevels: 2,
-  },
-  {
-    id: 'REQ-2024-004',
-    title: 'DevOps Engineer',
-    department: 'Engineering',
-    location: 'Austin, TX',
-    headcount: 3,
-    status: 'POSTED',
-    priority: 'CRITICAL',
-    hiringManager: 'David Lee',
-    recruiter: 'Sarah Johnson',
-    salaryRange: '$140,000 - $170,000',
-    createdAt: '2024-12-10',
-    approvalLevel: 3,
-    totalLevels: 3,
-  },
-  {
-    id: 'REQ-2024-005',
-    title: 'Data Scientist',
-    department: 'Data',
-    location: 'Seattle, WA',
-    headcount: 2,
-    status: 'REJECTED',
-    priority: 'NORMAL',
-    hiringManager: 'Anna Wilson',
-    recruiter: null,
-    salaryRange: '$160,000 - $190,000',
-    createdAt: '2024-12-12',
-    approvalLevel: 2,
-    totalLevels: 4,
-  },
-];
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+
+interface ApiRequisition {
+  id: string;
+  requisitionNumber?: string;
+  jobTitle: string;
+  status: string;
+  priority: string;
+  headcount: number;
+  hiringManagerName?: string;
+  recruiterName?: string | null;
+  salaryMin?: number;
+  salaryMax?: number;
+  currency?: string;
+  createdAt: string;
+  currentApprovalLevel?: number;
+  totalApprovalLevels?: number;
+  department?: { name?: string };
+  location?: { name?: string };
+}
+
+interface RequisitionRow {
+  id: string;
+  number: string;
+  title: string;
+  department: string;
+  location: string;
+  headcount: number;
+  status: string;
+  priority: string;
+  hiringManager: string;
+  recruiter: string | null;
+  salaryRange: string;
+  createdAt: string;
+  approvalLevel: number;
+  totalLevels: number;
+}
+
+const formatCurrency = (n?: number, currency = 'USD') => {
+  if (n == null || isNaN(Number(n))) return '';
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency,
+    maximumFractionDigits: 0,
+  }).format(Number(n));
+};
+
+const formatDate = (iso: string) => {
+  try {
+    return new Date(iso).toISOString().slice(0, 10);
+  } catch {
+    return iso;
+  }
+};
+
+const adapt = (r: ApiRequisition): RequisitionRow => ({
+  id: r.id,
+  number: r.requisitionNumber || (r.id || '').slice(0, 8).toUpperCase(),
+  title: r.jobTitle,
+  department: r.department?.name || '—',
+  location: r.location?.name || '—',
+  headcount: r.headcount ?? 1,
+  status: (r.status || 'DRAFT').toUpperCase(),
+  priority: (r.priority || 'NORMAL').toUpperCase(),
+  hiringManager: r.hiringManagerName || 'Unassigned',
+  recruiter: r.recruiterName || null,
+  salaryRange:
+    r.salaryMin != null && r.salaryMax != null
+      ? `${formatCurrency(r.salaryMin, r.currency)} - ${formatCurrency(r.salaryMax, r.currency)}`
+      : '',
+  createdAt: formatDate(r.createdAt),
+  approvalLevel: r.currentApprovalLevel ?? 0,
+  totalLevels: r.totalApprovalLevels ?? 0,
+});
+
+// Empty-state placeholder rendered when no requisitions exist yet.
+const SAMPLE_REQUISITIONS: RequisitionRow[] = [];
 
 const statusConfig: Record<string, { label: string; color: string; icon: any }> = {
   DRAFT: { label: 'Draft', color: 'text-gray-600 bg-gray-100', icon: FileText },
@@ -127,24 +125,106 @@ const priorityConfig: Record<string, { label: string; color: string }> = {
   CRITICAL: { label: 'Critical', color: 'text-red-600 bg-red-50' },
 };
 
-const filterTabs = [
-  { name: 'All', value: 'all', count: 12 },
-  { name: 'Draft', value: 'DRAFT', count: 3 },
-  { name: 'Pending', value: 'PENDING_APPROVAL', count: 4 },
-  { name: 'Approved', value: 'APPROVED', count: 2 },
-  { name: 'Posted', value: 'POSTED', count: 2 },
-  { name: 'Rejected', value: 'REJECTED', count: 1 },
+const FILTER_TABS: Array<{ name: string; value: string }> = [
+  { name: 'All', value: 'all' },
+  { name: 'Draft', value: 'DRAFT' },
+  { name: 'Pending', value: 'PENDING_APPROVAL' },
+  { name: 'Approved', value: 'APPROVED' },
+  { name: 'Posted', value: 'POSTED' },
+  { name: 'Rejected', value: 'REJECTED' },
 ];
 
 export default function RequisitionsPage() {
   const [activeFilter, setActiveFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [requisitions, setRequisitions] = useState<RequisitionRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [stats, setStats] = useState<{
+    total: number;
+    pendingApproval: number;
+    activeHiring: number;
+    filledThisMonth: number;
+  }>({ total: 0, pendingApproval: 0, activeHiring: 0, filledThisMonth: 0 });
+
+  useEffect(() => {
+    let cancelled = false;
+    const tenantId = getTenantId();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (typeof window !== 'undefined') {
+      const token = localStorage.getItem('recruiter_token');
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+
+    const load = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const [listRes, statsRes] = await Promise.all([
+          fetch(`${API_BASE_URL}/requisitions?tenantId=${tenantId}&limit=100`, { headers }),
+          fetch(`${API_BASE_URL}/requisitions/stats?tenantId=${tenantId}`, { headers }),
+        ]);
+
+        if (!cancelled && listRes.ok) {
+          const body = await listRes.json();
+          const items: ApiRequisition[] = body?.data || [];
+          setRequisitions(items.length ? items.map(adapt) : SAMPLE_REQUISITIONS);
+        } else if (!cancelled) {
+          setRequisitions(SAMPLE_REQUISITIONS);
+        }
+
+        if (!cancelled && statsRes.ok) {
+          const body = await statsRes.json();
+          const s = body?.data || {};
+          setStats({
+            total: s.total ?? 0,
+            pendingApproval: s.byStatus?.PENDING_APPROVAL ?? s.pendingApproval ?? 0,
+            activeHiring: s.byStatus?.ACTIVE_HIRING ?? s.activeHiring ?? 0,
+            filledThisMonth: s.filledThisMonth ?? 0,
+          });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError('Unable to load requisitions. Showing local view.');
+          setRequisitions(SAMPLE_REQUISITIONS);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const tabCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: requisitions.length };
+    for (const tab of FILTER_TABS) {
+      if (tab.value === 'all') continue;
+      counts[tab.value] = requisitions.filter((r) => r.status === tab.value).length;
+    }
+    return counts;
+  }, [requisitions]);
 
   const filteredRequisitions = requisitions.filter((req) => {
     if (activeFilter !== 'all' && req.status !== activeFilter) return false;
-    if (searchQuery && !req.title.toLowerCase().includes(searchQuery.toLowerCase()) && !req.id.toLowerCase().includes(searchQuery.toLowerCase())) return false;
+    if (
+      searchQuery &&
+      !req.title.toLowerCase().includes(searchQuery.toLowerCase()) &&
+      !req.number.toLowerCase().includes(searchQuery.toLowerCase())
+    )
+      return false;
     return true;
   });
+
+  const statCards = [
+    { label: 'Total Requisitions', value: stats.total || requisitions.length, color: 'from-blue-500 to-blue-600' },
+    { label: 'Pending Approval', value: stats.pendingApproval || tabCounts.PENDING_APPROVAL || 0, color: 'from-amber-500 to-amber-600' },
+    { label: 'Active Hiring', value: stats.activeHiring || tabCounts.POSTED || 0, color: 'from-green-500 to-green-600' },
+    { label: 'Filled This Month', value: stats.filledThisMonth || 0, color: 'from-purple-500 to-purple-600' },
+  ];
 
   return (
     <div className="space-y-6">
@@ -163,14 +243,15 @@ export default function RequisitionsPage() {
         </Link>
       </div>
 
+      {error && (
+        <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-700">
+          {error}
+        </div>
+      )}
+
       {/* Stats */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        {[
-          { label: 'Total Requisitions', value: 12, color: 'from-blue-500 to-blue-600' },
-          { label: 'Pending Approval', value: 4, color: 'from-amber-500 to-amber-600' },
-          { label: 'Active Hiring', value: 5, color: 'from-green-500 to-green-600' },
-          { label: 'Filled This Month', value: 8, color: 'from-purple-500 to-purple-600' },
-        ].map((stat, idx) => (
+        {statCards.map((stat, idx) => (
           <motion.div
             key={stat.label}
             initial={{ opacity: 0, y: 20 }}
@@ -188,7 +269,7 @@ export default function RequisitionsPage() {
       {/* Filters & Search */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white rounded-xl border border-gray-100 p-4">
         <div className="flex items-center gap-2 overflow-x-auto">
-          {filterTabs.map((tab) => (
+          {FILTER_TABS.map((tab) => (
             <button
               key={tab.value}
               onClick={() => setActiveFilter(tab.value)}
@@ -206,7 +287,7 @@ export default function RequisitionsPage() {
                   ? "bg-white/20 text-white"
                   : "bg-gray-100 text-gray-500"
               )}>
-                {tab.count}
+                {tabCounts[tab.value] ?? 0}
               </span>
             </button>
           ))}
@@ -231,9 +312,33 @@ export default function RequisitionsPage() {
 
       {/* Requisitions List */}
       <div className="space-y-4">
-        {filteredRequisitions.map((req, idx) => {
-          const status = statusConfig[req.status];
-          const priority = priorityConfig[req.priority];
+        {loading && (
+          <div className="flex items-center justify-center py-16 text-gray-500">
+            <Loader2 className="h-5 w-5 animate-spin mr-2" />
+            Loading requisitions...
+          </div>
+        )}
+        {!loading && filteredRequisitions.length === 0 && (
+          <div className="bg-white rounded-2xl border border-dashed border-gray-200 p-16 text-center">
+            <div className="mx-auto h-14 w-14 rounded-2xl bg-primary/10 flex items-center justify-center mb-4">
+              <FileText className="h-7 w-7 text-primary" />
+            </div>
+            <h3 className="text-lg font-semibold text-gray-900 mb-1">No requisitions yet</h3>
+            <p className="text-sm text-gray-500 mb-6">
+              Create your first requisition to start the approval and posting workflow.
+            </p>
+            <Link
+              href="/dashboard/requisitions/create"
+              className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-primary/25 hover:shadow-xl transition-all"
+            >
+              <Plus className="h-4 w-4" />
+              Create Requisition
+            </Link>
+          </div>
+        )}
+        {!loading && filteredRequisitions.map((req, idx) => {
+          const status = statusConfig[req.status] || statusConfig.DRAFT;
+          const priority = priorityConfig[req.priority] || priorityConfig.NORMAL;
           const StatusIcon = status.icon;
 
           return (
@@ -265,7 +370,7 @@ export default function RequisitionsPage() {
                           {priority.label}
                         </span>
                       </div>
-                      <p className="text-sm text-gray-500 mt-1">{req.id}</p>
+                      <p className="text-sm text-gray-500 mt-1">{req.number}</p>
                     </div>
                     <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
                       <button className="p-2 rounded-lg hover:bg-gray-100 text-gray-500">

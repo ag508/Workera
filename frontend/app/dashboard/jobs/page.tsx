@@ -317,7 +317,9 @@ export default function JobsPage() {
                 {job.salary && (
                   <div className="inline-flex items-center gap-1.5 rounded-lg bg-green-50 px-2.5 py-1.5 text-xs font-medium text-green-600">
                     <DollarSign className="h-3 w-3" />
-                    {job.salary}
+                    {typeof job.salary === 'string'
+                      ? job.salary
+                      : [job.salary.min, job.salary.max].filter(Boolean).join(' - ') + (job.salary.currency ? ` ${job.salary.currency}` : '')}
                   </div>
                 )}
               </div>
