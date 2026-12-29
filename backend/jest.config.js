@@ -5,9 +5,9 @@ module.exports = {
   rootDir: '.',
   testMatch: ['**/test/**/*.spec.ts', '**/?(*.)+(spec|test).ts'],
   transform: {
-    '^.+\\.ts$': ['ts-jest', { tsconfig: 'tsconfig.json', isolatedModules: true }],
+    '^.+\\.tsx?$': ['ts-jest', { tsconfig: 'tsconfig.json', isolatedModules: true }],
   },
-  moduleFileExtensions: ['ts', 'js', 'json'],
+  moduleFileExtensions: ['ts', 'js', 'json', 'tsx'],
   testTimeout: 30000,
   verbose: true,
 };

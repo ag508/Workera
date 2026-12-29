@@ -21,3 +21,4 @@ export * from './requisitions';
 export * from './candidate-embedding.entity';
 export * from './job-posting.entity';
 export * from './inbound-application.entity';
+export * from './outgoing-email.entity';

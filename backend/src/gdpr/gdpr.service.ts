@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { DataSource, EntityManager, In, LessThan } from 'typeorm';
+import { DataSource, EntityManager, ILike, In, LessThan } from 'typeorm';
 import {
   ActivityFeed,
   Application,
@@ -15,6 +15,7 @@ import {
   StoredFile,
 } from '../database/entities';
 import { InboundApplication } from '../database/entities/inbound-application.entity';
+import { OutgoingEmail } from '../database/entities/outgoing-email.entity';
 import { MeetingsService } from '../integrations/meetings.service';
 
 const yearsAgo = (years: number) => {
@@ -160,6 +161,8 @@ export class GDPRService {
       await manager.delete(CampaignRecipient, { candidateId });
       await manager.delete(Candidate, { id: candidateId });
     }
+
+    await manager.delete(OutgoingEmail, { tenantId, to: ILike(email.replace(/[\\%_]/g, '\\$&')) });
 
     // Applications from job boards that nobody has looked at yet.
     const waiting = await manager

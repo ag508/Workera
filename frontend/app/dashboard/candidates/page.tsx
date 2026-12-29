@@ -47,7 +47,7 @@ function Everyone() {
   const query = useQuery({ queryKey: ['candidates', filters], queryFn: () => team.candidates.search(filters), placeholderData: (old) => old });
   const done = () => { setDialog(undefined); setSelected([]); };
   const tag = useAction((tags: string[]) => team.candidates.tag(selected, tags), { done: 'Tags added', then: done, quiet: true });
-  const email = useAction((v: { subject: string; message: string }) => team.candidates.email(selected, v.subject, v.message), { done: (r) => `Sent to ${plural(r.sent, 'person', 'people')}${r.failed ? `, ${r.failed} skipped or failed` : ''}`, then: done, quiet: true });
+  const email = useAction((v: { subject: string; message: string }) => team.candidates.email(selected, v.subject, v.message), { done: (r) => `Sent to ${plural(r.sent, 'person', 'people')}${r.waiting ? `, ${r.waiting} waiting for another try` : ''}${r.failed ? `, ${r.failed} skipped or failed` : ''}`, then: done, quiet: true });
   const remove = useAction(() => team.candidates.remove(selected), { done: (r) => `${plural(r.deleted, 'candidate')} deleted${r.failed ? `, ${r.failed} could not be deleted` : ''}`, then: done });
   const exportCsv = useAction(() => team.candidates.exportMany(selected), { then: (rows) => saveFile(new Blob([toCsv(rows)], { type: 'text/csv' }), 'candidates.csv') });
 

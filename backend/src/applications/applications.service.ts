@@ -151,12 +151,12 @@ export class ApplicationsService {
         description: `${name} applied for ${job.title}`,
       });
       await this.email.sendApplicationSubmitted(candidate.email, {
-        candidateName: name,
+        candidateName: candidate.firstName || name,
         jobTitle: job.title,
         companyName: await this.companyName(job),
         submittedDate: longDate(new Date()),
         trackingUrl: await this.portalUrl(job),
-      });
+      }, job.tenantId);
     });
 
     if (resume?.rawText) {
@@ -323,12 +323,13 @@ export class ApplicationsService {
       });
       if (options.notifyCandidate !== false) {
         await this.email.sendApplicationStatusUpdate(candidate.email, {
-          candidateName: name,
+          candidateName: candidate.firstName || name,
           jobTitle: job.title,
           companyName: await this.companyName(job),
           ...NEWS[status],
+          step: PIPELINE.indexOf(status) + 1 || undefined,
           trackingUrl: await this.portalUrl(job),
-        });
+        }, tenantId);
       }
     });
     return application;
@@ -378,12 +379,12 @@ export class ApplicationsService {
     });
     await this.tell('offer', async () => {
       await this.email.sendOfferLetter(candidate.email, {
-        candidateName: `${candidate.firstName} ${candidate.lastName}`.trim(),
+        candidateName: candidate.firstName || candidate.lastName,
         jobTitle: job.title,
         companyName: await this.companyName(job),
         startDate: longDate(dto.startDate),
         compensation: dto.compensation,
-        employmentType: (job.employmentType || '').replace('_', ' '),
+        employmentType: (job.employmentType || '').replace(/[_-]/g, ' ').replace(/^./, (c) => c.toUpperCase()),
         location: job.location,
         benefits: dto.benefits,
         responseDeadline: longDate(dto.responseDeadline),

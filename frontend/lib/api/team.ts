@@ -99,7 +99,7 @@ export const team = {
     importMany: (candidates: object[]) => post<{ imported: number; failed: number; errors: string[] }>('/candidates/bulk/import', { candidates }),
     tag: (candidateIds: string[], tags: string[]) => post('/candidates/bulk/tag', { candidateIds, tags }),
     email: (candidateIds: string[], subject: string, message: string) =>
-      post<{ sent: number; failed: number }>('/candidates/bulk/email', { candidateIds, subject, message }),
+      post<{ sent: number; waiting: number; failed: number }>('/candidates/bulk/email', { candidateIds, subject, message }),
     exportMany: (candidateIds: string[]) => post<Record<string, unknown>[]>('/candidates/bulk/export', { candidateIds }),
     remove: (candidateIds: string[]) => post<{ deleted: number; failed: number }>('/candidates/bulk/delete', { candidateIds }),
     exportData: (id: string) => get<object>(`/gdpr/candidates/${id}/export`),

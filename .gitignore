@@ -4,6 +4,7 @@ node_modules/
 .pnp.js
 
 # Testing
+backend/email-preview/
 coverage/
 
 # Next.js

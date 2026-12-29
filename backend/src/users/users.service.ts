@@ -322,7 +322,7 @@ export class UsersService {
       inviteUrl,
       resetUrl: `${base}/forgot-password`,
       days: INVITATION_DAYS,
-    });
+    }, { tenantId, email: inviter.email });
     if (!success) this.logger.error(`Invitation was not sent: ${error}`);
     return withoutPassword(user);
   }

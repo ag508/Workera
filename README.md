@@ -59,7 +59,7 @@ All backend settings are described in [backend/.env.example](backend/.env.exampl
 
 | Without | What happens |
 |---|---|
-| Email provider (Resend or SMTP) | No email is sent, and campaigns refuse to send |
+| Email provider (Resend or SMTP) | No email is sent, and campaigns refuse to send. `npm run preview:emails` shows every email; with an address (`-- me@example.com`) it also sends them there |
 | AI key (`NVIDIA_NIM_API_KEY`) | Resumes are read by rules, matching compares skills, job descriptions start from a template |
 | Google or Zoom | Meeting links are entered by hand |
 

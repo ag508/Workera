@@ -30,7 +30,7 @@ function Detail({ campaign: c }: { campaign: Campaign }) {
   const schedule = useAction((at: string) => team.campaigns.schedule(c.id, at), { done: 'Scheduled', quiet: true, then: () => setScheduling(false) });
   const remove = useAction(() => team.campaigns.remove(c.id), { done: 'Campaign deleted', then: () => router.replace('/dashboard/campaigns') });
   const audience = useQuery({ queryKey: ['audience', c.recipientCriteria], queryFn: () => team.campaigns.audience(c.recipientCriteria || {}), enabled: c.status === 'draft' });
-  const recipients = useQuery({ queryKey: ['campaigns', c.id, 'recipients', c.status, c.sentCount], queryFn: () => team.campaigns.recipients(c.id), enabled: c.status !== 'draft' && c.status !== 'scheduled', placeholderData: (old) => old });
+  const recipients = useQuery({ queryKey: ['campaigns', c.id, 'recipients', c.status, c.sentCount], queryFn: () => team.campaigns.recipients(c.id), enabled: c.status !== 'draft' && c.status !== 'scheduled', placeholderData: (old) => old, refetchInterval: c.status === 'sending' ? 5000 : false });
   const connections = useQuery({ queryKey: ['connections'], queryFn: team.connections.status });
   const email = connections.data?.find((x) => x.provider === 'email');
   const status = CAMPAIGN[c.status];
@@ -58,7 +58,7 @@ function Detail({ campaign: c }: { campaign: Campaign }) {
           {recipients.isEnabled && (
             <Section title="Recipients">
               <Load query={recipients} empty={(d) => !d.length && <Empty title="Nobody was on the list" />}>
-                {(list) => <Table head={['Name', 'Email', 'Result']}>{list.slice(0, 200).map((r) => <tr key={r.id}><td>{fullName(r)}</td><td>{r.email}</td><td>{r.status === 'failed' ? <span className="text-red">Failed{r.error && `: ${r.error}`}</span> : { pending: 'Waiting', sending: 'Sending', sent: 'Sent' }[r.status]}</td></tr>)}</Table>}
+                {(list) => <Table head={['Name', 'Email', 'Result']}>{list.slice(0, 200).map((r) => <tr key={r.id}><td>{fullName(r)}</td><td>{r.email}</td><td>{r.status === 'failed' ? <span className="text-red">Failed{r.error && `: ${r.error}`}</span> : { pending: r.error ? `Will be tried again: ${r.error}` : 'Waiting', sending: 'Sending', sent: 'Sent' }[r.status]}</td></tr>)}</Table>}
               </Load>
             </Section>
           )}

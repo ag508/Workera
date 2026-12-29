@@ -8,6 +8,7 @@ import { Form, Input } from '@/components/ui/form';
 import { Confirm, Dialog } from '@/components/ui/overlay';
 import { team } from '@/lib/api/team';
 import type { Connection } from '@/lib/api/types';
+import { plural } from '@/lib/format';
 import { useAction } from '@/lib/query';
 
 const ABOUT: Record<Connection['provider'], { on: string; off: string }> = {
@@ -36,6 +37,7 @@ export function Connections() {
                 <div className="max-w-md">
                   <p className="flex items-center gap-2.5 font-semibold">{c.name}<Status tone={c.connected ? 'active' : 'neutral'}>{c.connected ? 'Connected' : 'Not connected'}</Status></p>
                   <p className="mt-1 text-slate">{c.connected ? ABOUT[c.provider].on : ABOUT[c.provider].off}{c.account && ` Signed in as ${c.account}.`}</p>
+                  {!!c.waiting?.count && <p className="mt-2 text-red">{plural(c.waiting.count, 'email')} could not be sent yet. Workera keeps trying for three days.{c.waiting.error && ` The email service says: ${c.waiting.error}`}</p>}
                 </div>
                 {c.managedBy === 'company' && (
                   <div className="flex gap-2">

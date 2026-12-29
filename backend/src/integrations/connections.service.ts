@@ -154,7 +154,7 @@ export class ConnectionsService implements OnModuleInit {
         managedBy: 'company',
         connected: !!(await this.zoom(tenantId)),
       },
-      { provider: 'email', name: 'Email', managedBy: 'server', connected: this.email.isReady() },
+      { provider: 'email', name: 'Email', managedBy: 'server', connected: this.email.isReady(), waiting: await this.email.waiting(tenantId) },
       { provider: 'ai', name: 'AI assistance', managedBy: 'server', connected: this.ai.isEnabled() },
     ];
   }

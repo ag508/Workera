@@ -1,7 +1,7 @@
 # Features and test results
 
 Tested on 29 December 2026 in a real browser, on the demo company, with several roles signed in.
-Emails were caught by test mailboxes. NVIDIA, Cloudflare and Zoom were also tried with real keys.
+Emails were caught by test mailboxes. NVIDIA, Cloudflare, Zoom and Resend were also tried with real keys.
 
 | Mark | Meaning |
 |---|---|
@@ -117,6 +117,9 @@ Each has a test in `backend/test/e2e/repairs.e2e.ts`, `backend/test/resume-rules
 | Messages between team and candidate, both ways, with email notice | Works |
 | Star, archive, search | Works |
 | Delete a message | Works |
+| 16 designed emails, those to candidates in the company's name and with its logo | Works; all accepted by Resend. `npm run preview:emails` shows them |
+| Emails that cannot be sent at once are kept, also over a restart, and tried again for up to three days. If one is lost, its author gets a notice | Works, tested with a stopped server. **Settings > Connections** shows how many are waiting |
+| Campaigns wait while the email service cannot be reached or its daily limit is used up | Works; they can still be paused or cancelled |
 | Answer by email, shown in the conversation | Works, tested with a real mailbox; needs a connected mailbox |
 | Campaign: choose people, fill in names, send, unsubscribe | Works |
 | Campaign: schedule, cancel, delete | Works |

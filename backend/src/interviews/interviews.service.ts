@@ -161,16 +161,17 @@ export class InterviewsService implements OnModuleInit {
     if (status === InterviewStatus.CANCELLED) {
       await this.meetings.cancel(interview);
       await this.quietly(async () =>
-        this.email.sendEmail({
-          to: interview.application.candidate.email,
-          subject: `Interview cancelled: ${interview.application.job.title}`,
-          text:
-            `Hi ${interview.application.candidate.firstName},\n\n` +
-            `Your interview for ${interview.application.job.title} on ${this.when(interview).join(' at ')} ` +
-            `has been cancelled. We will be in touch about next steps.\n\n` +
-            (await this.applications.companyName(interview.application.job)),
-          ...(await this.email.answers(actor)),
-        }),
+        this.email.sendInterviewCancelled(
+          interview.application.candidate.email,
+          {
+            candidateName: interview.application.candidate.firstName || this.candidateName(interview),
+            jobTitle: interview.application.job.title,
+            companyName: await this.applications.companyName(interview.application.job),
+            when: this.when(interview).join(' at '),
+          },
+          interview,
+          actor,
+        ),
       );
       await this.tellInterviewer(interview, actor, 'Interview cancelled');
       await this.announce(interview, actor, ActivityType.INTERVIEW_CANCELLED, 'was cancelled');
@@ -239,6 +240,7 @@ export class InterviewsService implements OnModuleInit {
     const { success } = await this.email.sendInterviewReminder(
       interview.application.candidate.email,
       await this.details(interview),
+      { id, tenantId, scheduledAt: interview.scheduledAt },
       interview.interviewer && { tenantId, email: interview.interviewer.email },
     );
     if (success) await this.interviews.update(id, { remindedAt: new Date() });
@@ -299,7 +301,7 @@ export class InterviewsService implements OnModuleInit {
     const [interviewDate, interviewTime] = this.when(interview);
     const { interviewer } = interview;
     return {
-      candidateName: this.candidateName(interview),
+      candidateName: interview.application.candidate.firstName || this.candidateName(interview),
       jobTitle: interview.application.job.title,
       companyName: await this.applications.companyName(interview.application.job),
       interviewDate,
@@ -332,6 +334,7 @@ export class InterviewsService implements OnModuleInit {
       const { success, error } = await this.email.sendInterviewScheduled(
         interview.application.candidate.email,
         { ...(await this.details(interview)), changed },
+        interview,
         { tenantId: interview.tenantId, email: interview.interviewer?.email || actor.email },
       );
       if (!success) throw new Error(error);

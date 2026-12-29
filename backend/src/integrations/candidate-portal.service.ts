@@ -212,8 +212,8 @@ export class CandidatePortalService {
     try {
       await this.emailService.sendWelcomeCandidate(
         savedCandidate.email,
-        savedCandidate.firstName,
-        portalUrl,
+        { userName: savedCandidate.firstName, portalUrl },
+        savedCandidate.tenantId,
       );
     } catch (error) {
       this.logger.error(`Failed to send welcome email: ${error.message}`);
@@ -409,6 +409,7 @@ export class CandidatePortalService {
         candidate.email,
         candidate.firstName,
         resetLink,
+        candidate.tenantId,
       );
       this.logger.log(`Password reset email sent to: ${email}`);
     } catch (error) {

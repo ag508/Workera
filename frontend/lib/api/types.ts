@@ -471,6 +471,8 @@ export interface Connection {
   connected: boolean;
   ready?: boolean;
   account?: string | null;
+  /** Emails that could not be sent yet. */
+  waiting?: { count: number; error?: string };
 }
 export interface ConnectionSettings {
   zoom?: { accountId?: string; clientId?: string; clientSecret?: string };

@@ -17,7 +17,8 @@
     "lint": "npm run lint --workspaces",
     "test": "npm run test --workspaces",
     "setup:db": "npm run setup:db --workspace=backend",
-    "check:ai": "npm run check:ai --workspace=backend"
+    "check:ai": "npm run check:ai --workspace=backend",
+    "preview:emails": "npm run preview:emails --workspace=backend --"
   },
   "engines": {
     "node": ">=20.9.0",

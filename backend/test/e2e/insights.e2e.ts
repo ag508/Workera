@@ -31,11 +31,13 @@ describe('campaigns, analytics, search and privacy', () => {
     h = await startHarness();
     const email = h.app.get(WorkeraEmailService);
     jest.spyOn(email, 'isReady').mockImplementation(() => ready);
-    jest.spyOn(email, 'sendEmail').mockImplementation(async (options: any) => {
+    const accept = async (options: any) => {
       if (options.to === failFor) return { success: false, error: 'mailbox full' };
       sent.push(options);
       return { success: true };
-    });
+    };
+    jest.spyOn(email, 'sendEmail').mockImplementation(accept);
+    jest.spyOn(email, 'sendOnce').mockImplementation(accept);
     acme = await h.registerCompany('Acme', 'owner@acme.test');
     globex = await h.registerCompany('Globex', 'owner@globex.test');
     const people = {
@@ -144,7 +146,7 @@ describe('campaigns, analytics, search and privacy', () => {
       const { id } = await create();
       const email = h.app.get(WorkeraEmailService);
       const first = sent;
-      (email.sendEmail as jest.Mock).mockImplementationOnce(async (options: any) => {
+      (email.sendOnce as jest.Mock).mockImplementationOnce(async (options: any) => {
         first.push(options);
         await me().post(`/campaigns/${id}/pause`).expect(201);
         return { success: true };
@@ -155,6 +157,30 @@ describe('campaigns, analytics, search and privacy', () => {
       await h.app.get(CampaignsService).idle();
       expect(await show(id)).toMatchObject({ status: 'sent', sentCount: 3 });
       expect(new Set(sent.map((m) => m.to)).size).toBe(3);
+    });
+
+    it('waits while the provider cannot be reached, and can still be stopped', async () => {
+      const { id } = await create();
+      const sendOnce = h.app.get(WorkeraEmailService).sendOnce as jest.Mock;
+      const keys: string[] = [];
+      sendOnce.mockImplementationOnce(async (_: any, key: string) => {
+        keys.push(key);
+        return { success: false, later: true, error: 'no connection' };
+      });
+      await send(id);
+      expect(sent).toHaveLength(0);
+      expect(await show(id)).toMatchObject({ status: 'sending', sentCount: 0, failedCount: 0 });
+      const list = (await me().get(`/campaigns/${id}/recipients`).expect(200)).body.data;
+      expect(list.filter((r: any) => r.error === 'no connection' && r.status === 'pending')).toHaveLength(1);
+      await me().post(`/campaigns/${id}/pause`).expect(201);
+      const campaigns = h.app.get(CampaignsService);
+      await campaigns.tick();
+      await campaigns.idle();
+      expect(sent).toHaveLength(0);
+      await me().post(`/campaigns/${id}/resume`).expect(201);
+      await campaigns.idle();
+      expect(await show(id)).toMatchObject({ status: 'sent', sentCount: 3, failedCount: 0 });
+      expect(sendOnce.mock.calls.filter(([, key]) => key === keys[0])).toHaveLength(2);
     });
 
     it('respects people who unsubscribed', async () => {
@@ -168,6 +194,9 @@ describe('campaigns, analytics, search and privacy', () => {
         .post('/candidates/bulk/email', { candidateIds: [ids.bo, ids.asha], subject: 'Hi', message: 'x' })
         .expect(201);
       expect(bulk.body.data).toMatchObject({ sent: 1, failed: 1 });
+      const email = sent.at(-1);
+      expect(email).toMatchObject({ onBehalfOf: 'Acme', unsubscribeUrl: expect.stringContaining(ids.asha) });
+      expect(email.text).toContain(email.unsubscribeUrl);
     });
 
     it('belongs to one company', async () => {

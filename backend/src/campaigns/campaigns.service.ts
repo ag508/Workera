@@ -5,7 +5,6 @@ import {
   NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
-import { createHmac, timingSafeEqual } from 'crypto';
 import { DataSource, In, LessThan, LessThanOrEqual, SelectQueryBuilder } from 'typeorm';
 import { ActivityFeedService } from '../activity-feed/activity-feed.service';
 import { AuthUser } from '../auth/decorators/current-user.decorator';
@@ -19,16 +18,14 @@ import {
   RecipientStatus,
 } from '../database/entities/email-campaign.entity';
 import { Tenant } from '../database/entities/tenant.entity';
-import { WorkeraEmailService } from '../email/workera-email.service';
+import { readUnsubscribe, unsubscribeUrl } from '../email/unsubscribe';
+import { SendResult, WorkeraEmailService } from '../email/workera-email.service';
 import { SchedulerService } from '../scheduler/scheduler.service';
 import { CreateCampaignDto } from './campaigns.dto';
 
 const PAUSE_BETWEEN_EMAILS_MS = process.env.NODE_ENV === 'test' ? 0 : 100;
 const STUCK_AFTER_MS = 10 * 60000;
 const { DRAFT, SCHEDULED, SENDING, SENT, PAUSED, CANCELLED } = CampaignStatus;
-
-const escapeHtml = (value: string) =>
-  value.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 @Injectable()
 export class CampaignsService implements OnModuleInit {
@@ -240,8 +237,17 @@ export class CampaignsService implements OnModuleInit {
     const tenant = await this.dataSource.manager.findOneByOrFail(Tenant, { id: campaign.tenantId });
     for (let recipient = await this.claim(id); recipient; recipient = await this.claim(id)) {
       const result = await this.email
-        .sendEmail(this.compose(campaign, recipient, tenant.name))
-        .catch((error) => ({ success: false, error: error.message }));
+        .sendLetter(recipient.email, this.fill(campaign, recipient, tenant.name), {
+          tenantId: campaign.tenantId,
+          unsubscribeUrl: unsubscribeUrl(recipient.candidateId),
+          onceAs: recipient.id,
+        })
+        .catch((error): SendResult => ({ success: false, error: error.message }));
+      if (result.later) {
+        // Back on the list. The next `tick` goes on, unless the campaign is stopped until then.
+        await this.recipients.update(recipient.id, { status: RecipientStatus.PENDING, error: result.error });
+        return;
+      }
       await this.recipients.update(recipient.id, {
         status: result.success ? RecipientStatus.SENT : RecipientStatus.FAILED,
         error: result.success ? null : result.error || 'Not accepted by the mail server',
@@ -259,7 +265,7 @@ export class CampaignsService implements OnModuleInit {
         WHERE id = (SELECT r.id FROM campaign_recipients r
                       JOIN email_campaigns c ON c.id::text = r."campaignId"::text
                      WHERE c.id = $1 AND c.status = 'sending' AND r.status = 'pending'
-                     LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
+                     ORDER BY r."updatedAt" LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
         RETURNING *`,
       [id],
     );
@@ -288,7 +294,7 @@ export class CampaignsService implements OnModuleInit {
     });
   }
 
-  private compose(campaign: EmailCampaign, recipient: CampaignRecipient, companyName: string) {
+  private fill(campaign: EmailCampaign, recipient: CampaignRecipient, companyName: string) {
     const values: Record<string, string> = {
       firstName: recipient.firstName,
       lastName: recipient.lastName,
@@ -297,43 +303,15 @@ export class CampaignsService implements OnModuleInit {
     };
     const fill = (template: string) =>
       template.replace(/{{\s*(\w+)\s*}}/g, (match, key) => values[key] ?? match);
-    const token = this.token(recipient.candidateId);
-    const unsubscribeUrl = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/unsubscribe?token=${token}`;
-    const text = fill(campaign.textContent);
-    const paragraphs = escapeHtml(text)
-      .split(/\n{2,}/)
-      .map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`)
-      .join('');
-    return {
-      to: recipient.email,
-      subject: fill(campaign.subject),
-      text: `${text}\n\n--\n${companyName}. Unsubscribe: ${unsubscribeUrl}`,
-      html:
-        `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.55;max-width:600px;margin:auto;color:#1f2933">` +
-        `${paragraphs}<p style="margin-top:32px;font-size:12px;color:#6b7280">${escapeHtml(companyName)}. ` +
-        `<a href="${unsubscribeUrl}" style="color:#6b7280">Unsubscribe</a></p></div>`,
-      unsubscribeUrl,
-    };
+    return { subject: fill(campaign.subject), text: fill(campaign.textContent) };
   }
 
   // ---- Unsubscribing --------------------------------------------------------------------
 
   async unsubscribe(token: string): Promise<void> {
-    const [candidateId] = token.split('.');
-    const expected = Buffer.from(this.token(candidateId));
-    const given = Buffer.from(token);
-    if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
-      throw new BadRequestException('This unsubscribe link is not valid');
-    }
+    const candidateId = readUnsubscribe(token);
+    if (!candidateId) throw new BadRequestException('This unsubscribe link is not valid');
     await this.dataSource.manager.update(Candidate, { id: candidateId }, { emailOptOut: true });
-  }
-
-  /** Signed, so nobody can unsubscribe others by guessing ids. It works for as long as the email exists. */
-  private token(candidateId: string): string {
-    const signature = createHmac('sha256', process.env.JWT_SECRET || '')
-      .update(`unsubscribe:${candidateId}`)
-      .digest('base64url');
-    return `${candidateId}.${signature}`;
   }
 
   // ---- Helpers -----------------------------------------------------------------------------

@@ -276,7 +276,6 @@ export class MessagesService {
           recipientName: recipient.name || 'there',
           senderName: sender.name,
           companyName: tenant?.name || 'Workera',
-          sentAt: `${new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' })} UTC`,
           messagePreview: message.preview,
           messageUrl: `${base}${recipient.userId ? '/dashboard/inbox' : `/portal/messages?company=${encodeURIComponent(tenant?.domain || '')}`}`,
         }, { tenantId, email: sender.email, threadId: root?.id || message.id });

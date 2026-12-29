@@ -16,6 +16,7 @@ import { ResumeIntakeService } from '../applications/resume-intake.service';
 import { AuthUser } from '../auth/decorators/current-user.decorator';
 import { Candidate, Job, Resume } from '../database/entities';
 import { ActivityType } from '../database/entities/activity-feed.entity';
+import { unsubscribeUrl } from '../email/unsubscribe';
 import { WorkeraEmailService } from '../email/workera-email.service';
 import { FilesService, hasText, ResumeFile, ResumeUploadDto } from '../files/files.service';
 import { GDPRService } from '../gdpr/gdpr.service';
@@ -301,19 +302,19 @@ export class CandidatesService {
       tenantId: actor.tenantId,
       emailOptOut: false,
     });
-    const back = await this.email.answers(actor);
     let sent = 0;
+    let waiting = 0;
     for (const candidate of found) {
-      const { success, error } = await this.email.sendEmail({
-        to: candidate.email,
-        subject,
-        text: message,
-        ...back,
-      });
-      if (success) sent++;
+      const { success, queued, error } = await this.email.sendLetter(
+        candidate.email,
+        { subject, text: message },
+        { tenantId: actor.tenantId, answers: actor, unsubscribeUrl: unsubscribeUrl(candidate.id), notNow: waiting > 0 },
+      );
+      if (queued) waiting++;
+      else if (success) sent++;
       else this.logger.warn(`Bulk email to candidate ${candidate.id} failed: ${error}`);
     }
-    return { sent, failed: ids.length - sent };
+    return { sent, waiting, failed: ids.length - sent - waiting };
   }
 
   async bulkExport(ids: string[], tenantId: string) {
