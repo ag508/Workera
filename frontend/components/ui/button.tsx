@@ -1,52 +1,48 @@
-import * as React from "react"
-import { Slot } from "@radix-ui/react-slot"
-import { cva, type VariantProps } from "class-variance-authority"
-import { cn } from "@/lib/utils"
+import Link from 'next/link';
+import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { cn } from '@/lib/cn';
 
-const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50",
-  {
-    variants: {
-      variant: {
-        default: "bg-[var(--emerald)] text-white hover:bg-[var(--emerald-dark)] shadow-md hover:shadow-lg",
-        secondary: "bg-[var(--mint)] text-[var(--gray-900)] hover:bg-[var(--mint-light)] shadow-md",
-        accent: "bg-[var(--gold)] text-[var(--gray-900)] hover:bg-[var(--gold-dark)] shadow-md",
-        outline: "border-2 border-[var(--emerald)] text-[var(--emerald)] hover:bg-[var(--emerald)] hover:text-white",
-        ghost: "hover:bg-[var(--gray-100)] hover:text-[var(--gray-900)]",
-      },
-      size: {
-        default: "h-10 px-6 py-2",
-        sm: "h-9 rounded-md px-4",
-        lg: "h-12 rounded-lg px-8 text-base",
-        xl: "h-14 rounded-lg px-10 text-lg",
-        icon: "h-10 w-10",
-      },
-    },
-    defaultVariants: {
-      variant: "default",
-      size: "default",
-    },
-  }
-)
+const LOOK = {
+  primary: 'bg-forest text-white hover:bg-forest-dark',
+  secondary: 'bg-white text-ink shadow-[inset_0_0_0_1px_var(--color-line-strong)] hover:bg-mist',
+  quiet: 'text-forest hover:bg-tint',
+  danger: 'bg-red text-white hover:brightness-90',
+};
+const SIZE = { md: 'h-10 px-4', sm: 'h-8 px-3', lg: 'h-12 px-6 text-base' };
 
-export interface ButtonProps
-  extends React.ButtonHTMLAttributes<HTMLButtonElement>,
-    VariantProps<typeof buttonVariants> {
-  asChild?: boolean
+interface Look { look?: keyof typeof LOOK; size?: keyof typeof SIZE; busy?: boolean; icon?: ReactNode }
+
+const style = ({ look = 'primary', size = 'md' }: Look, className?: string) =>
+  cn(
+    'inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-semibold whitespace-nowrap transition-colors disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
+    LOOK[look],
+    SIZE[size],
+    className,
+  );
+
+export function Button({ look, size, busy, icon, className, children, disabled, type = 'button', ...rest }: Look & ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button type={type} disabled={disabled || busy} aria-busy={busy || undefined} className={style({ look, size }, className)} {...rest}>
+      {busy ? <span className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden /> : icon}
+      {children}
+    </button>
+  );
 }
 
-const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, ...props }, ref) => {
-    const Comp = asChild ? Slot : "button"
-    return (
-      <Comp
-        className={cn(buttonVariants({ variant, size, className }))}
-        ref={ref}
-        {...props}
-      />
-    )
-  }
-)
-Button.displayName = "Button"
+export function ButtonLink({ look, size, icon, className, children, href, external }: Look & { href: string; className?: string; children: ReactNode; external?: boolean }) {
+  const props = { className: style({ look, size }, className) };
+  return external ? (
+    <a href={href} target="_blank" rel="noreferrer" {...props}>{icon}{children}</a>
+  ) : (
+    <Link href={href} {...props}>{icon}{children}</Link>
+  );
+}
 
-export { Button, buttonVariants }
+/** Icon only, so it always needs a name for screen readers. */
+export function IconButton({ label, className, children, ...rest }: { label: string } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button type="button" aria-label={label} title={label} className={cn('grid size-9 shrink-0 place-items-center rounded-md text-slate transition-colors hover:bg-mist hover:text-ink [&_svg]:size-[18px]', className)} {...rest}>
+      {children}
+    </button>
+  );
+}

@@ -1,34 +1,41 @@
-import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ApplicationForm, FormField, FormSettings } from '../database/entities/application-form.entity';
 import { FormSubmission, SubmissionData, SubmissionStatus } from '../database/entities/form-submission.entity';
-import { Job } from '../database/entities/job.entity';
-import { Application, ApplicationStatus } from '../database/entities/application.entity';
-import { Candidate } from '../database/entities/candidate.entity';
-import { Resume } from '../database/entities/resume.entity';
-import { AiService } from '../ai/ai.service';
+import { Job, JobStatus } from '../database/entities/job.entity';
+import { ApplicationStatus } from '../database/entities/application.entity';
+import { CandidateUser } from '../database/entities/candidate-user.entity';
+import { ApplicationsService } from '../applications/applications.service';
+import { AuthUser } from '../auth/decorators/current-user.decorator';
+import { ResumeUploadDto } from '../files/files.service';
+import { ApplyDto } from './candidate-portal.dto';
 
 export interface CreateFormDto {
   title: string;
   description?: string;
   jobId?: string;
-  fields: FormField[];
+  fields?: FormField[];
   settings?: Partial<FormSettings>;
   welcomeMessage?: string;
   thankYouMessage?: string;
   tenantId: string;
 }
 
-export interface SubmitFormDto {
-  formId: string;
+export interface FormSubmissionInput {
+  slug: string;
   data: SubmissionData;
-  resumeUrl?: string;
+  resume?: ResumeUploadDto;
   coverLetter?: string;
+  source?: string;
   candidateUserId?: string;
   ipAddress?: string;
   userAgent?: string;
 }
+
+const isBlank = (value: unknown) =>
+  value === undefined || value === null || value === '' || value === false ||
+  (Array.isArray(value) && value.length === 0);
 
 @Injectable()
 export class RecruitmentFormsService {
@@ -41,13 +48,7 @@ export class RecruitmentFormsService {
     private submissionRepository: Repository<FormSubmission>,
     @InjectRepository(Job)
     private jobRepository: Repository<Job>,
-    @InjectRepository(Application)
-    private applicationRepository: Repository<Application>,
-    @InjectRepository(Candidate)
-    private candidateRepository: Repository<Candidate>,
-    @InjectRepository(Resume)
-    private resumeRepository: Repository<Resume>,
-    private aiService: AiService,
+    private applications: ApplicationsService,
   ) {}
 
   /**
@@ -88,7 +89,7 @@ export class RecruitmentFormsService {
       title: dto.title,
       description: dto.description,
       jobId: dto.jobId,
-      fields: dto.fields,
+      fields: this.withContactFields(dto.fields || []),
       settings: { ...defaultSettings, ...dto.settings },
       slug,
       welcomeMessage: dto.welcomeMessage,
@@ -97,24 +98,72 @@ export class RecruitmentFormsService {
     });
 
     const savedForm = await this.formRepository.save(form);
+    if (dto.jobId) {
+      await this.jobRepository.update(dto.jobId, { applicationFormId: savedForm.id });
+    }
     this.logger.log(`Created application form: ${savedForm.id} (${savedForm.slug})`);
 
     return savedForm;
   }
 
-  /**
-   * Get form by slug (for public access)
-   */
-  async getFormBySlug(slug: string): Promise<ApplicationForm> {
+  /** What an applicant may see. The job is included so a closed one can say so. */
+  async getPublicForm(slug: string) {
+    const form = await this.findOpen(slug);
+    return {
+      id: form.id,
+      slug: form.slug,
+      title: form.title,
+      description: form.description,
+      fields: form.fields,
+      settings: form.settings,
+      welcomeMessage: form.welcomeMessage,
+      thankYouMessage: form.thankYouMessage,
+      tenantId: form.tenantId,
+      acceptingApplications: !form.job || form.job.status === JobStatus.POSTED,
+      job: form.job && {
+        id: form.job.id,
+        title: form.job.title,
+        description: form.job.description,
+        requirements: form.job.requirements,
+        skills: form.job.skills,
+        location: form.job.location,
+        department: form.job.department,
+        employmentType: form.job.employmentType,
+        workModel: form.job.workModel,
+        salaryMin: form.job.salaryMin,
+        salaryMax: form.job.salaryMax,
+        currency: form.job.currency,
+        company: await this.applications.companyName(form.job),
+      },
+    };
+  }
+
+  async getPublicFormForJob(jobId: string) {
+    const job = await this.jobRepository.findOneBy({ id: jobId, status: JobStatus.POSTED });
+    if (!job) throw new NotFoundException('This job is not open');
+    return this.getPublicForm((await this.ensureFormForJob(job)).slug);
+  }
+
+  /** The job's live form, made from the company template when there is none. */
+  async ensureFormForJob(job: Job): Promise<ApplicationForm> {
+    const current =
+      job.applicationFormId &&
+      (await this.formRepository.findOneBy({ id: job.applicationFormId, isActive: true }));
+    return current || this.createFormForJob(job.tenantId, job.id);
+  }
+
+  async requireForm(id: string, tenantId: string): Promise<ApplicationForm> {
+    const form = await this.formRepository.findOne({ where: { id, tenantId }, relations: { job: true } });
+    if (!form) throw new NotFoundException('Form not found');
+    return form;
+  }
+
+  private async findOpen(slug: string): Promise<ApplicationForm> {
     const form = await this.formRepository.findOne({
       where: { slug, isActive: true },
-      relations: ['job'],
+      relations: { job: true },
     });
-
-    if (!form) {
-      throw new NotFoundException('Application form not found');
-    }
-
+    if (!form) throw new NotFoundException('Application form not found');
     return form;
   }
 
@@ -135,7 +184,7 @@ export class RecruitmentFormsService {
   async updateForm(
     formId: string,
     tenantId: string,
-    updates: Partial<CreateFormDto>,
+    updates: Partial<CreateFormDto> & { isActive?: boolean },
   ): Promise<ApplicationForm> {
     const form = await this.formRepository.findOne({
       where: { id: formId, tenantId },
@@ -145,23 +194,11 @@ export class RecruitmentFormsService {
       throw new NotFoundException('Form not found');
     }
 
-    // Update slug if title changed
-    if (updates.title && updates.title !== form.title) {
-      const baseSlug = this.generateSlug(updates.title);
-      let slug = baseSlug;
-      let counter = 1;
-
-      while (await this.formRepository.findOne({ where: { slug } })) {
-        slug = `${baseSlug}-${counter}`;
-        counter++;
-      }
-
-      form.slug = slug;
-      form.title = updates.title;
-    }
-
+    // The slug stays: it is in links that were already shared.
+    if (updates.title) form.title = updates.title;
+    if (updates.isActive !== undefined) form.isActive = updates.isActive;
     if (updates.description !== undefined) form.description = updates.description;
-    if (updates.fields) form.fields = updates.fields;
+    if (updates.fields) form.fields = this.withContactFields(updates.fields);
     if (updates.settings) form.settings = { ...form.settings, ...updates.settings };
     if (updates.welcomeMessage !== undefined) form.welcomeMessage = updates.welcomeMessage;
     if (updates.thankYouMessage !== undefined) form.thankYouMessage = updates.thankYouMessage;
@@ -187,62 +224,71 @@ export class RecruitmentFormsService {
     this.logger.log(`Deactivated form: ${formId}`);
   }
 
-  /**
-   * Submit application form
-   */
-  async submitForm(dto: SubmitFormDto): Promise<FormSubmission> {
-    const form = await this.formRepository.findOne({
-      where: { id: dto.formId, isActive: true },
-      relations: ['job'],
-    });
-
-    if (!form) {
-      throw new NotFoundException('Application form not found');
+  /** One path for every applicant, from the public link or the portal. */
+  async submitForm(input: FormSubmissionInput) {
+    const form = await this.findOpen(input.slug);
+    const account =
+      input.candidateUserId &&
+      (await this.formRepository.manager.findOneBy(CandidateUser, {
+        id: input.candidateUserId,
+        tenantId: form.tenantId,
+      }));
+    if (form.settings?.requireLogin && !account) {
+      throw new UnauthorizedException('Sign in to apply for this position');
     }
 
-    // Validate required fields
-    this.validateSubmission(form.fields, dto.data);
+    const data = this.validateAnswers(form.fields, input.data, !!input.resume);
+    const person = this.personFrom(form.fields, data);
+    // A signed-in candidate applies as themselves, whatever the form says.
+    if (account) person.email = account.email;
+    if (!person.email) throw new BadRequestException('An email address is required');
 
-    // Check if multiple submissions allowed
-    if (!form.settings.allowMultipleSubmissions && dto.candidateUserId) {
-      const existingSubmission = await this.submissionRepository.findOne({
-        where: {
-          formId: dto.formId,
-          candidateUserId: dto.candidateUserId,
-        },
+    if (form.job) {
+      await this.applications.submit({
+        job: form.job,
+        formId: form.id,
+        person: person as typeof person & { email: string },
+        answers: data,
+        coverLetter: input.coverLetter,
+        resume: input.resume,
+        candidateUserId: account?.id,
+        source: input.source?.toLowerCase(),
       });
-
-      if (existingSubmission) {
-        throw new BadRequestException('You have already submitted an application for this position');
-      }
+    } else {
+      await this.submissionRepository.save(
+        this.submissionRepository.create({
+          formId: form.id,
+          candidateUserId: account?.id,
+          data,
+          coverLetter: input.coverLetter,
+          ipAddress: input.ipAddress,
+          userAgent: input.userAgent,
+          tenantId: form.tenantId,
+        }),
+      );
     }
+    await this.formRepository.increment({ id: form.id }, 'submissionCount', 1);
+    return {
+      success: true,
+      message: form.thankYouMessage || 'Your application has been submitted.',
+    };
+  }
 
-    // Create submission
-    const submission = this.submissionRepository.create({
-      formId: dto.formId,
-      candidateUserId: dto.candidateUserId,
-      data: dto.data,
-      resumeUrl: dto.resumeUrl,
-      coverLetter: dto.coverLetter,
-      ipAddress: dto.ipAddress,
-      userAgent: dto.userAgent,
-      tenantId: form.tenantId,
+  async applyToJob(user: AuthUser, dto: ApplyDto) {
+    const job = await this.jobRepository.findOneBy({
+      id: dto.jobId,
+      tenantId: user.tenantId,
+      status: JobStatus.POSTED,
     });
-
-    const savedSubmission = await this.submissionRepository.save(submission);
-
-    // Increment submission count
-    form.submissionCount++;
-    await this.formRepository.save(form);
-
-    // Create candidate and application if job exists
-    if (form.jobId) {
-      await this.processSubmissionIntoApplication(savedSubmission, form);
-    }
-
-    this.logger.log(`Form submission received: ${savedSubmission.id}`);
-
-    return savedSubmission;
+    if (!job) throw new NotFoundException('This job is not open');
+    const { slug } = await this.ensureFormForJob(job);
+    return this.submitForm({
+      slug,
+      data: dto.formData,
+      coverLetter: dto.coverLetter,
+      resume: dto.resume,
+      candidateUserId: user.userId,
+    });
   }
 
   /**
@@ -261,6 +307,7 @@ export class RecruitmentFormsService {
       .createQueryBuilder('submission')
       .leftJoinAndSelect('submission.candidateUser', 'candidateUser')
       .leftJoinAndSelect('submission.application', 'application')
+      .leftJoinAndSelect('application.candidate', 'candidate')
       .where('submission.formId = :formId', { formId })
       .andWhere('submission.tenantId = :tenantId', { tenantId });
 
@@ -299,20 +346,18 @@ export class RecruitmentFormsService {
       throw new NotFoundException('Submission not found');
     }
 
+    if (reviewerNotes !== undefined) submission.reviewerNotes = reviewerNotes;
+
+    if (submission.applicationId) {
+      // Moves this submission along with the application.
+      await this.applications.changeStatus(
+        submission.applicationId,
+        tenantId,
+        this.mapSubmissionStatusToApplicationStatus(status),
+      );
+    }
     submission.status = status;
-    if (reviewerNotes) {
-      submission.reviewerNotes = reviewerNotes;
-    }
-
-    // Update linked application if exists
-    if (submission.application) {
-      const appStatus = this.mapSubmissionStatusToApplicationStatus(status);
-      if (appStatus) {
-        submission.application.status = appStatus;
-        await this.applicationRepository.save(submission.application);
-      }
-    }
-
+    delete submission.application;
     return this.submissionRepository.save(submission);
   }
 
@@ -329,7 +374,9 @@ export class RecruitmentFormsService {
     }
 
     const submissions = await this.submissionRepository.find({
-      where: { formId },
+      where: { formId, tenantId },
+      relations: { application: true },
+      order: { createdAt: 'DESC' },
     });
 
     const statusCounts = submissions.reduce((acc, sub) => {
@@ -337,9 +384,8 @@ export class RecruitmentFormsService {
       return acc;
     }, {} as Record<string, number>);
 
-    const avgMatchScore = submissions
-      .filter(s => s.aiMatchScore)
-      .reduce((sum, s) => sum + Number(s.aiMatchScore), 0) / submissions.filter(s => s.aiMatchScore).length;
+    const scores = submissions.map((s) => Number(s.application?.matchScore)).filter((n) => n > 0);
+    const avgMatchScore = scores.reduce((sum, n) => sum + n, 0) / (scores.length || 1);
 
     return {
       totalSubmissions: form.submissionCount,
@@ -362,164 +408,88 @@ export class RecruitmentFormsService {
       .replace(/^-|-$/g, '');
   }
 
-  private validateSubmission(fields: FormField[], data: SubmissionData): void {
-    for (const field of fields) {
-      if (field.required && !data[field.id]) {
-        throw new BadRequestException(`Field "${field.label}" is required`);
+  /** Checks answers against the form and drops anything the form does not ask. */
+  private validateAnswers(fields: FormField[], data: SubmissionData, hasResume: boolean): SubmissionData {
+    const answers: SubmissionData = {};
+    const fail = (field: FormField, problem: string): never => {
+      throw new BadRequestException(field.validation?.message || `"${field.label}" ${problem}`);
+    };
+    for (const field of fields || []) {
+      const value = data[field.id];
+      if (field.type === 'file') {
+        if (field.required && !hasResume) fail(field, 'is required');
+        continue;
       }
-
-      // Additional validation based on field type
-      if (data[field.id]) {
-        switch (field.type) {
-          case 'email':
-            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data[field.id])) {
-              throw new BadRequestException(`Invalid email format for "${field.label}"`);
-            }
-            break;
-          case 'phone':
-            if (!/^\+?[\d\s-()]+$/.test(data[field.id])) {
-              throw new BadRequestException(`Invalid phone format for "${field.label}"`);
-            }
-            break;
-        }
+      if (isBlank(value)) {
+        if (field.required) fail(field, 'is required');
+        continue;
       }
+      if (field.type === 'multiselect') {
+        const chosen = Array.isArray(value) ? value : [value];
+        if (chosen.some((v) => !field.options?.includes(v))) fail(field, 'has an unknown option');
+      } else if (field.type === 'select' || field.type === 'radio') {
+        if (!field.options?.includes(value)) fail(field, 'has an unknown option');
+      } else if (field.type === 'number') {
+        const n = Number(value);
+        const { min, max } = field.validation || {};
+        if (Number.isNaN(n)) fail(field, 'must be a number');
+        if (min != null && n < min) fail(field, `must be at least ${min}`);
+        if (max != null && n > max) fail(field, `must be at most ${max}`);
+      } else if (typeof value === 'object') {
+        fail(field, 'has an invalid answer');
+      } else if (field.type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+        fail(field, 'must be a valid email address');
+      } else if (field.type === 'phone' && !/^\+?[\d\s().-]{5,25}$/.test(value)) {
+        fail(field, 'must be a valid phone number');
+      } else if (String(value).length > 10000) {
+        fail(field, 'is too long');
+      }
+      answers[field.id] = value;
     }
+    return answers;
   }
 
-  private async processSubmissionIntoApplication(
-    submission: FormSubmission,
-    form: ApplicationForm,
-  ): Promise<void> {
-    try {
-      // Extract email from submission data
-      const emailField = form.fields.find(f => f.type === 'email');
-      const email = emailField ? submission.data[emailField.id] : null;
-
-      if (!email) {
-        this.logger.warn('No email found in submission, skipping candidate creation');
-        return;
-      }
-
-      // Create or find candidate
-      let candidate = await this.candidateRepository.findOne({
-        where: { email, tenantId: form.tenantId },
-      });
-
-      if (!candidate) {
-        const nameFields = this.extractNameFromSubmission(form.fields, submission.data);
-
-        candidate = this.candidateRepository.create({
-          email,
-          firstName: nameFields.firstName,
-          lastName: nameFields.lastName,
-          phone: this.extractPhoneFromSubmission(form.fields, submission.data),
-          location: this.extractLocationFromSubmission(form.fields, submission.data),
-          skills: [],
-          tenantId: form.tenantId,
-        });
-
-        candidate = await this.candidateRepository.save(candidate);
-      }
-
-      // Create resume if provided
-      if (submission.resumeUrl) {
-        const resume = this.resumeRepository.create({
-          candidateId: candidate.id,
-          fileUrl: submission.resumeUrl,
-          rawText: submission.coverLetter || '',
-          isParsed: false,
-        });
-        await this.resumeRepository.save(resume);
-      }
-
-      // Create application
-      const application = this.applicationRepository.create({
-        jobId: form.jobId,
-        candidateId: candidate.id,
-        status: ApplicationStatus.APPLIED,
-      });
-
-      const savedApplication = await this.applicationRepository.save(application);
-
-      // Link submission to application
-      submission.applicationId = savedApplication.id;
-      await this.submissionRepository.save(submission);
-
-      // Perform AI analysis if job description available
-      if (form.job && submission.resumeUrl) {
-        this.performAIAnalysis(submission, form.job.description).catch(err => {
-          this.logger.error('Failed to perform AI analysis:', err);
-        });
-      }
-    } catch (error) {
-      this.logger.error('Failed to process submission into application:', error);
-    }
+  /** Name and email are needed to file an application, so every form asks for them. */
+  private withContactFields(fields: FormField[]): FormField[] {
+    const has = (test: (f: FormField) => boolean) => fields.some(test);
+    const missing = RecruitmentFormsService.DEFAULT_FIELDS.filter(
+      (f) =>
+        (f.id === 'email' && !has((x) => x.type === 'email')) ||
+        ((f.id === 'firstName' || f.id === 'lastName') &&
+          !has((x) => x.id === f.id || /name/i.test(x.label))),
+    );
+    return [...missing, ...fields].map((field, i) => ({ ...field, order: i + 1 }));
   }
 
-  private async performAIAnalysis(submission: FormSubmission, jobDescription: string): Promise<void> {
-    try {
-      // Fetch resume text (simplified - would need actual implementation)
-      const resumeText = submission.coverLetter || '';
-
-      if (!resumeText) return;
-
-      const analysis = await this.aiService.analyzeResume(resumeText, jobDescription);
-
-      submission.aiMatchScore = analysis.matchScore;
-      submission.aiAnalysis = {
-        strengths: analysis.strengths,
-        gaps: analysis.gaps,
-        recommendation: analysis.recommendation,
-      };
-
-      await this.submissionRepository.save(submission);
-    } catch (error) {
-      this.logger.error('AI analysis failed:', error);
-    }
-  }
-
-  private extractNameFromSubmission(fields: FormField[], data: SubmissionData): { firstName: string; lastName: string } {
-    const firstNameField = fields.find(f => f.label.toLowerCase().includes('first name'));
-    const lastNameField = fields.find(f => f.label.toLowerCase().includes('last name'));
-    const fullNameField = fields.find(f => f.label.toLowerCase().includes('name') && !f.label.toLowerCase().includes('first') && !f.label.toLowerCase().includes('last'));
-
-    if (firstNameField && lastNameField) {
-      return {
-        firstName: data[firstNameField.id] || 'Unknown',
-        lastName: data[lastNameField.id] || '',
-      };
-    } else if (fullNameField) {
-      const parts = (data[fullNameField.id] || 'Unknown').split(' ');
-      return {
-        firstName: parts[0] || 'Unknown',
-        lastName: parts.slice(1).join(' ') || '',
-      };
-    }
-
-    return { firstName: 'Unknown', lastName: '' };
-  }
-
-  private extractPhoneFromSubmission(fields: FormField[], data: SubmissionData): string | null {
-    const phoneField = fields.find(f => f.type === 'phone' || f.label.toLowerCase().includes('phone'));
-    return phoneField ? data[phoneField.id] : null;
-  }
-
-  private extractLocationFromSubmission(fields: FormField[], data: SubmissionData): string | null {
-    const locationField = fields.find(f => f.label.toLowerCase().includes('location') || f.label.toLowerCase().includes('city'));
-    return locationField ? data[locationField.id] : null;
+  private personFrom(fields: FormField[], data: SubmissionData) {
+    const answer = (test: (f: FormField, label: string) => boolean): string | undefined => {
+      const field = fields.find((f) => test(f, f.label.toLowerCase()) && !isBlank(data[f.id]));
+      return field && String(data[field.id]).trim();
+    };
+    const first = answer((f, label) => f.id === 'firstName' || label.includes('first name'));
+    const last = answer((f, label) => f.id === 'lastName' || label.includes('last name'));
+    const full = answer((f, label) => f.id === 'fullName' || /^(full |your )?name$/.test(label));
+    const [head, ...rest] = (full || '').split(/\s+/);
+    return {
+      email: answer((f) => f.type === 'email'),
+      firstName: first || head || 'Unknown',
+      lastName: last || rest.join(' '),
+      phone: answer((f, label) => f.type === 'phone' || label.includes('phone')),
+      location: answer((f, label) => label.includes('location') || label.includes('city')),
+    };
   }
 
   /**
    * Workday-style default application fields. Seeded per tenant on first access.
    */
   static DEFAULT_FIELDS: FormField[] = [
-    { id: 'firstName', label: 'First Name', type: 'text', required: true, order: 1 },
-    { id: 'lastName', label: 'Last Name', type: 'text', required: true, order: 2 },
-    { id: 'email', label: 'Email Address', type: 'email', required: true, order: 3 },
-    { id: 'phone', label: 'Phone Number', type: 'phone', required: false, order: 4 },
-    { id: 'location', label: 'Current Location', type: 'text', required: false, order: 5 },
-    { id: 'linkedinUrl', label: 'LinkedIn URL', type: 'text', required: false, order: 6 },
-    { id: 'yearsExperience', label: 'Years of Experience', type: 'number', required: true, order: 7 },
+    { id: 'firstName', label: 'First name', type: 'text', required: true, order: 1 },
+    { id: 'lastName', label: 'Last name', type: 'text', required: true, order: 2 },
+    { id: 'email', label: 'Email', type: 'email', required: true, order: 3 },
+    { id: 'phone', label: 'Phone', type: 'phone', required: false, order: 4 },
+    { id: 'location', label: 'Current location', type: 'text', required: false, order: 5 },
+    { id: 'linkedinUrl', label: 'LinkedIn', type: 'text', required: false, order: 6 },
+    { id: 'yearsExperience', label: 'Years of experience', type: 'number', required: true, order: 7 },
     {
       id: 'workAuthorization',
       label: 'Are you authorized to work in the country of the job?',
@@ -536,7 +506,7 @@ export class RecruitmentFormsService {
       options: ['Yes', 'No', 'Remote only'],
       order: 9,
     },
-    { id: 'coverLetter', label: 'Cover Letter', type: 'textarea', required: false, order: 10 },
+    { id: 'coverLetter', label: 'Cover letter', type: 'textarea', required: false, order: 10 },
   ];
 
   /**
@@ -637,8 +607,8 @@ export class RecruitmentFormsService {
     return saved;
   }
 
-  private mapSubmissionStatusToApplicationStatus(status: SubmissionStatus): ApplicationStatus | null {
-    const map: Record<SubmissionStatus, ApplicationStatus | null> = {
+  private mapSubmissionStatusToApplicationStatus(status: SubmissionStatus): ApplicationStatus {
+    const map: Record<SubmissionStatus, ApplicationStatus> = {
       [SubmissionStatus.SUBMITTED]: ApplicationStatus.APPLIED,
       [SubmissionStatus.UNDER_REVIEW]: ApplicationStatus.SCREENING,
       [SubmissionStatus.SHORTLISTED]: ApplicationStatus.SHORTLISTED,
@@ -646,9 +616,9 @@ export class RecruitmentFormsService {
       [SubmissionStatus.INTERVIEW_SCHEDULED]: ApplicationStatus.INTERVIEW,
       [SubmissionStatus.OFFER]: ApplicationStatus.OFFER,
       [SubmissionStatus.ACCEPTED]: ApplicationStatus.HIRED,
-      [SubmissionStatus.DECLINED]: ApplicationStatus.REJECTED,
+      [SubmissionStatus.DECLINED]: ApplicationStatus.WITHDRAWN,
     };
 
-    return map[status] || null;
+    return map[status];
   }
 }

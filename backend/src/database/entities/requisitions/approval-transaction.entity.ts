@@ -34,6 +34,10 @@ export class ApprovalTransaction {
   // APPROVAL LEVEL & ROLE
   // ============================================================================
 
+  /** Counts submissions: a resubmitted requisition starts a new round of approvals. */
+  @Column({ type: 'int', default: 1 })
+  round: number;
+
   @Column({ name: 'approval_level', type: 'int' })
   approvalLevel: number;  // 1 = first level, 2 = second, etc.
 
@@ -77,6 +81,10 @@ export class ApprovalTransaction {
   // ============================================================================
   // SLA TRACKING
   // ============================================================================
+
+  /** When it became this approver's turn; the deadline counts from here. */
+  @Column({ name: 'activated_at', type: 'timestamp', nullable: true })
+  activatedAt: Date;
 
   @Column({ name: 'due_date', type: 'timestamp' })
   dueDate: Date;

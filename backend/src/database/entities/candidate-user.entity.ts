@@ -44,6 +44,10 @@ export class CandidateUser {
   @Column({ type: 'simple-json', nullable: true })
   skills: string[];
 
+  /** Experience, education and so on, read from the imported resume. */
+  @Column({ type: 'simple-json', nullable: true })
+  profileData: Record<string, any>;
+
   @Column({ type: 'simple-json', nullable: true })
   savedJobIds: string[];
 
@@ -56,10 +60,10 @@ export class CandidateUser {
   @Column({ type: 'timestamp', nullable: true })
   emailVerifiedAt: Date;
 
-  @Column({ nullable: true })
+  @Column({ nullable: true, select: false })
   emailVerificationToken: string;
 
-  @Column({ nullable: true })
+  @Column({ nullable: true, select: false })
   resetPasswordToken: string;
 
   @Column({ nullable: true })

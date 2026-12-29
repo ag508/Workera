@@ -1,94 +1,58 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { JwtModule } from '@nestjs/jwt';
-import { ConfigModule, ConfigService } from '@nestjs/config';
-import { Candidate } from '../database/entities/candidate.entity';
-import { Resume } from '../database/entities/resume.entity';
-import { Job } from '../database/entities/job.entity';
-import { Application } from '../database/entities/application.entity';
-import { ApplicationForm } from '../database/entities/application-form.entity';
-import { FormSubmission } from '../database/entities/form-submission.entity';
-import { CandidateUser } from '../database/entities/candidate-user.entity';
-import { Tenant } from '../database/entities/tenant.entity';
-import { Interview } from '../database/entities/interview.entity';
-import { IntegrationsController } from './integrations.controller';
-import { OAuthCallbackController } from './oauth-callback.controller';
-import { DatabaseImportService } from './database-import.service';
-import { LinkedInService } from './linkedin.service';
-import { LinkedInOAuthService } from './linkedin-oauth.service';
-import { WorkdayService } from './workday.service';
-import { NaukriService } from './naukri.service';
-import { IndeedService } from './indeed.service';
-import { JobBoardsService } from './job-boards.service';
-import { GoogleCalendarService } from './google-calendar.service';
-import { EmailService } from './email.service';
-import { RecruitmentFormsService } from './recruitment-forms.service';
-import { CandidatePortalService } from './candidate-portal.service';
+import { ApplicationsModule } from '../applications/applications.module';
+import {
+  Application,
+  ApplicationForm,
+  Candidate,
+  CandidateUser,
+  FormSubmission,
+  Interview,
+  Job,
+  Resume,
+  Tenant,
+} from '../database/entities';
+import { MessagesModule } from '../messages/messages.module';
+import { CandidatePortalController } from './candidate-portal.controller';
 import { CandidatePortalEnhancedService } from './candidate-portal-enhanced.service';
-import { IntegrationSettingsService } from './integration-settings.service';
-import { VideoMeetingService } from './video-meeting.service';
-import { AIResumeParserService } from '../candidates/ai-resume-parser.service';
-import { AiModule } from '../ai/ai.module';
+import { CandidatePortalService } from './candidate-portal.service';
+import { ConnectionsService } from './connections.service';
+import { FormsController } from './forms.controller';
+import { GoogleCalendarService } from './google-calendar.service';
+import { IntegrationsController } from './integrations.controller';
+import { JobFeedService } from './job-feed.service';
+import { MeetingsService } from './meetings.service';
+import { RecruitmentFormsService } from './recruitment-forms.service';
+import { ZoomService } from './zoom.service';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([
-      Candidate,
-      Resume,
-      Job,
       Application,
       ApplicationForm,
-      FormSubmission,
+      Candidate,
       CandidateUser,
-      Tenant,
+      FormSubmission,
       Interview,
+      Job,
+      Resume,
+      Tenant,
     ]),
-    JwtModule.registerAsync({
-      imports: [ConfigModule],
-      useFactory: async (configService: ConfigService) => ({
-        secret: configService.get<string>('JWT_SECRET'),
-        signOptions: { expiresIn: '7d' },
-      }),
-      inject: [ConfigService],
-    }),
-    AiModule,
+    ApplicationsModule,
+    MessagesModule,
   ],
-  controllers: [
-    IntegrationsController,
-    OAuthCallbackController,
-  ],
+  // Forms and portal first: the last controller has broader paths.
+  controllers: [FormsController, CandidatePortalController, IntegrationsController],
   providers: [
-    DatabaseImportService,
-    LinkedInService,
-    LinkedInOAuthService,
-    WorkdayService,
-    NaukriService,
-    IndeedService,
-    JobBoardsService,
-    GoogleCalendarService,
-    EmailService,
-    RecruitmentFormsService,
-    CandidatePortalService,
     CandidatePortalEnhancedService,
-    IntegrationSettingsService,
-    VideoMeetingService,
-    AIResumeParserService,
-  ],
-  exports: [
-    DatabaseImportService,
-    LinkedInService,
-    LinkedInOAuthService,
-    WorkdayService,
-    NaukriService,
-    IndeedService,
-    JobBoardsService,
-    GoogleCalendarService,
-    EmailService,
-    RecruitmentFormsService,
     CandidatePortalService,
-    CandidatePortalEnhancedService,
-    IntegrationSettingsService,
-    VideoMeetingService,
+    ConnectionsService,
+    GoogleCalendarService,
+    JobFeedService,
+    MeetingsService,
+    RecruitmentFormsService,
+    ZoomService,
   ],
+  exports: [MeetingsService, RecruitmentFormsService],
 })
-export class IntegrationsModule { }
+export class IntegrationsModule {}

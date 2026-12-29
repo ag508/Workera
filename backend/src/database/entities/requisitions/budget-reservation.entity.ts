@@ -1,3 +1,4 @@
+import { numeric } from '../../numeric.transformer';
 import {
   Entity,
   PrimaryGeneratedColumn,
@@ -46,7 +47,7 @@ export class BudgetReservation {
   // AMOUNTS
   // ============================================================================
 
-  @Column({ type: 'decimal', precision: 15, scale: 2 })
+  @Column({ type: 'decimal', precision: 15, scale: 2, transformer: numeric })
   amount: number;
 
   @Column({ length: 3, default: 'USD' })
@@ -66,7 +67,7 @@ export class BudgetReservation {
   @Column({ type: 'int' })
   headcount: number;
 
-  @Column({ name: 'salary_per_head', type: 'decimal', precision: 15, scale: 2 })
+  @Column({ name: 'salary_per_head', type: 'decimal', precision: 15, scale: 2, transformer: numeric })
   salaryPerHead: number;
 
   @Column({ name: 'includes_bonus', default: false })
@@ -75,7 +76,7 @@ export class BudgetReservation {
   @Column({ name: 'includes_benefits', default: false })
   includesBenefits: boolean;
 
-  @Column({ name: 'benefits_multiplier', type: 'decimal', precision: 5, scale: 2, default: 1.3 })
+  @Column({ name: 'benefits_multiplier', type: 'decimal', precision: 5, scale: 2, transformer: numeric, default: 1.3 })
   benefitsMultiplier: number;  // e.g., 1.3 = 30% benefits load
 
   @Column({ type: 'text', nullable: true })

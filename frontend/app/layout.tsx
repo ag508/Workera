@@ -1,29 +1,20 @@
-import type { Metadata } from "next";
-import { Toaster } from 'sonner';
-import "./globals.css";
+import '@fontsource-variable/red-hat-display';
+import '@fontsource-variable/red-hat-text';
+import type { Metadata, Viewport } from 'next';
+import './globals.css';
+import { Providers } from './providers';
 
 export const metadata: Metadata = {
-  title: "Workera - Enterprise-Grade Recruitment Automation Platform",
-  description: "AI-powered recruitment platform with intelligent resume parsing, semantic candidate search, and automated hiring workflows. Built for enterprise scale.",
-  keywords: ["recruitment", "ATS", "AI hiring", "resume parsing", "candidate matching", "HR automation"],
-  authors: [{ name: "Kauzway" }],
-  openGraph: {
-    title: "Workera - Intelligent Recruitment Automation",
-    description: "Transform your hiring process with AI-powered resume parsing and candidate matching",
-    type: "website",
-  },
+  title: { default: 'Workera', template: '%s | Workera' },
+  description: 'Hiring from the headcount request to the signed offer, in one place.',
 };
+export const viewport: Viewport = { themeColor: '#f1f3f5' };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body className="antialiased">
-        {children}
-        <Toaster position="top-right" richColors closeButton />
+      <body>
+        <Providers>{children}</Providers>
       </body>
     </html>
   );

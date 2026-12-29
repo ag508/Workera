@@ -1,92 +1,46 @@
-import { Controller, Get, Post, Delete, Param, Query, Body } from '@nestjs/common';
+import { Controller, Delete, Get, Param, ParseUUIDPipe } from '@nestjs/common';
+import { CandidateOnly } from '../auth/decorators/candidate-only.decorator';
+import { AuthUser, CurrentUser } from '../auth/decorators/current-user.decorator';
+import { Roles, UserRole } from '../common/decorators/roles.decorator';
 import { GDPRService } from './gdpr.service';
-
-export class ExportDataDto {
-  tenantId: string;
-}
-
-export class DeleteDataDto {
-  tenantId: string;
-  hardDelete?: boolean;
-  keepApplicationHistory?: boolean;
-}
 
 @Controller('gdpr')
 export class GDPRController {
-  constructor(private readonly gdprService: GDPRService) { }
+  constructor(private readonly gdpr: GDPRService) {}
 
-  @Get('export/:candidateId')
-  async exportCandidateData(
-    @Param('candidateId') candidateId: string,
-    @Query('tenantId') tenantId: string
-  ) {
-    const data = await this.gdprService.exportCandidateData(
-      candidateId,
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-    return {
-      success: true,
-      data,
-    };
+  // ---- Candidates, about themselves ------------------------------------------------
+
+  @CandidateOnly()
+  @Get('me/export')
+  async exportMine(@CurrentUser() user: AuthUser) {
+    return { success: true, data: await this.gdpr.exportAccount(user.userId) };
   }
 
-  @Delete('delete/:candidateId')
-  async deleteCandidateData(
-    @Param('candidateId') candidateId: string,
-    @Body() dto: DeleteDataDto
-  ) {
-    const report = await this.gdprService.deleteCandidateData(
-      candidateId,
-      dto.tenantId || '11111111-1111-1111-1111-111111111111',
-      {
-        hardDelete: dto.hardDelete,
-        keepApplicationHistory: dto.keepApplicationHistory,
-      }
-    );
-    return {
-      success: true,
-      data: report,
-    };
+  @CandidateOnly()
+  @Delete('me')
+  async eraseMine(@CurrentUser() user: AuthUser) {
+    await this.gdpr.eraseAccount(user.userId);
+    return { success: true };
   }
 
+  // ---- Admins, on request of a candidate ----------------------------------------------
+
+  @Roles(UserRole.ADMIN)
+  @Get('candidates/:id/export')
+  async export(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return { success: true, data: await this.gdpr.exportCandidate(id, user.tenantId) };
+  }
+
+  @Roles(UserRole.ADMIN)
+  @Delete('candidates/:id')
+  async erase(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    await this.gdpr.eraseCandidate(id, user.tenantId);
+    return { success: true };
+  }
+
+  @Roles(UserRole.ADMIN)
   @Get('retention-report')
-  async getDataRetentionReport(@Query('tenantId') tenantId: string) {
-    const report = await this.gdprService.getDataRetentionReport(
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-    return {
-      success: true,
-      data: report,
-    };
-  }
-
-  @Get('find-by-email')
-  async findCandidateByEmail(
-    @Query('email') email: string,
-    @Query('tenantId') tenantId: string
-  ) {
-    const candidate = await this.gdprService.findCandidateByEmail(
-      email,
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-    return {
-      success: !!candidate,
-      data: candidate ? { id: candidate.id, email: candidate.email } : null,
-    };
-  }
-
-  @Get('consent/:candidateId')
-  async verifyConsent(
-    @Param('candidateId') candidateId: string,
-    @Query('tenantId') tenantId: string
-  ) {
-    const consent = await this.gdprService.verifyConsent(
-      candidateId,
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-    return {
-      success: true,
-      data: consent,
-    };
+  async retention(@CurrentUser() user: AuthUser) {
+    return { success: true, data: await this.gdpr.retentionReport(user.tenantId) };
   }
 }

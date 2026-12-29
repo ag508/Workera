@@ -1,0 +1,78 @@
+import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { api, codeFor, company, PASSWORD, RESUME, toast, unique, visitor, watch } from './helpers';
+
+test('candidate account: save a job, apply, profile, withdraw and leave', async ({ page, browser }) => {
+  const { token, slug } = await company(page);
+  const job = await api('/jobs', token, { title: 'Platform Engineer', description: 'Run our platform.', skills: ['TypeScript'], location: 'Remote' });
+  await api(`/jobs/${job.id}/post`, token, {}, 'PUT');
+  const email = `pat-${unique()}@example.com`;
+  const pat = await visitor(browser);
+  const healthy = watch(pat);
+
+  await pat.goto('/portal/login');
+  await pat.getByLabel('Company').fill('no-such-company');
+  await pat.getByRole('button', { name: 'Continue' }).click();
+  await expect(pat.getByRole('alert').filter({ hasText: 'Company not found' })).toBeVisible();
+  await pat.getByLabel('Company').fill(`https://jobs.example.com/careers/${slug}?source=x`);
+  await pat.getByRole('button', { name: 'Continue' }).click();
+  await pat.getByRole('link', { name: 'Create one' }).click();
+  await expect(pat.getByRole('heading', { name: /Create your account/ })).toBeVisible();
+  await pat.getByLabel('First name').fill('Pat');
+  await pat.getByLabel('Last name').fill('Portal');
+  await pat.getByLabel('Email').fill(email);
+  await pat.getByRole('button', { name: 'Send me a code' }).click();
+  await pat.getByLabel('Code').fill('000000');
+  await pat.getByLabel('Choose a password').fill(PASSWORD);
+  await pat.getByRole('button', { name: 'Create account' }).click();
+  await expect(pat.getByRole('alert').filter({ hasText: /code/i })).toBeVisible();
+  await pat.getByLabel('Code').fill(await codeFor(email));
+  await pat.getByRole('button', { name: 'Create account' }).click();
+  await expect(pat.getByText('No applications yet')).toBeVisible();
+
+  await pat.getByRole('link', { name: 'Profile' }).click();
+  await pat.getByLabel('File').setInputFiles(RESUME);
+  await pat.getByRole('button', { name: 'Upload resume' }).click();
+  await toast(pat, 'Resume saved');
+  await expect(pat.getByLabel(/Skills/)).toHaveValue(/TypeScript/);
+  await expect(pat.getByLabel('First name')).toHaveValue('Pat');
+  await pat.getByLabel(/Headline/).fill('Platform person');
+  await pat.getByRole('button', { name: 'Save profile' }).click();
+  await toast(pat, 'Profile saved');
+  const data = pat.waitForEvent('download');
+  await pat.getByRole('button', { name: 'Download my data' }).click();
+  expect(readFileSync(await (await data).path(), 'utf8')).toContain('Platform person');
+
+  await pat.getByRole('link', { name: 'Jobs', exact: true }).click();
+  await expect(pat.getByText('You know TypeScript')).toBeVisible();
+  await pat.getByRole('link', { name: 'Platform Engineer' }).click();
+  await pat.getByRole('button', { name: 'Save' }).click();
+  await expect(pat.getByRole('button', { name: 'Saved' })).toBeVisible();
+  await pat.getByRole('link', { name: 'Apply for this job' }).first().click();
+  await expect(pat.getByLabel('Email')).toHaveValue(email);
+  await pat.getByLabel('Years of experience').fill('4');
+  await pat.getByLabel(/authorized to work/).selectOption({ index: 1 });
+  await pat.getByRole('button', { name: 'Send application' }).click();
+  await pat.getByRole('link', { name: 'See my applications' }).click();
+  await pat.getByRole('button', { name: 'Withdraw' }).click();
+  await pat.getByRole('dialog').getByRole('button', { name: 'Withdraw' }).click();
+  await expect(pat.getByText('Withdrawn', { exact: true })).toBeVisible();
+
+  await pat.getByRole('button', { name: 'Sign out' }).click();
+  await pat.getByRole('link', { name: 'Forgot your password?' }).click();
+  await expect(pat.getByRole('heading', { name: 'Set a new password' })).toBeVisible();
+  await pat.getByLabel('Email').fill(email);
+  await pat.getByRole('button', { name: 'Send me a link' }).click();
+  await expect(pat.getByText(/If .* has an account/)).toBeVisible();
+  await pat.goto('/portal/profile');
+  await expect(pat.getByRole('heading', { name: /Your applications at/ })).toBeVisible();
+  await pat.getByLabel('Email').fill(email);
+  await pat.getByLabel('Password').fill(PASSWORD);
+  await pat.getByRole('button', { name: 'Sign in' }).click();
+  await pat.getByRole('button', { name: 'Delete my account' }).click();
+  await pat.getByRole('dialog').getByRole('button', { name: 'Delete everything' }).click();
+  await expect(pat).toHaveURL(/\/$/);
+  const { total } = await api('/candidates/search', token, { searchTerm: email }).then((d) => ({ total: d.length }));
+  expect(total).toBe(0);
+  healthy();
+});

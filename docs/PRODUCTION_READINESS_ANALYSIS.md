@@ -1,5 +1,7 @@
 # Workera Platform - Production Readiness Analysis
 
+> **Outdated.** This describes the app before the rebuild of December 2026. See [AUDIT.md](AUDIT.md) for the current state.
+
 **Last Updated:** January 2026
 **Version:** 1.3
 

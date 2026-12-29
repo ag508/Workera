@@ -7,7 +7,8 @@ export class Tenant {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Column({ unique: true })
+  /** Display name. Two companies may share one; `domain` is the unique key. */
+  @Column()
   name: string;
 
   @Column({ unique: true })

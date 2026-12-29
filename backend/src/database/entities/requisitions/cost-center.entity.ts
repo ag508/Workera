@@ -1,3 +1,4 @@
+import { numeric } from '../../numeric.transformer';
 import {
   Entity,
   PrimaryGeneratedColumn,
@@ -33,13 +34,13 @@ export class CostCenter {
   @Column({ name: 'department_id', type: 'uuid', nullable: true })
   departmentId: string;
 
-  @Column({ name: 'budget_amount', type: 'decimal', precision: 15, scale: 2, default: 0 })
+  @Column({ name: 'budget_amount', type: 'decimal', precision: 15, scale: 2, transformer: numeric, default: 0 })
   budgetAmount: number;
 
-  @Column({ name: 'used_amount', type: 'decimal', precision: 15, scale: 2, default: 0 })
+  @Column({ name: 'used_amount', type: 'decimal', precision: 15, scale: 2, transformer: numeric, default: 0 })
   usedAmount: number;
 
-  @Column({ name: 'reserved_amount', type: 'decimal', precision: 15, scale: 2, default: 0 })
+  @Column({ name: 'reserved_amount', type: 'decimal', precision: 15, scale: 2, transformer: numeric, default: 0 })
   reservedAmount: number;
 
   @Column({ length: 3, default: 'USD' })

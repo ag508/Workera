@@ -1,3 +1,4 @@
+import { numeric } from '../../numeric.transformer';
 import {
   Entity,
   PrimaryGeneratedColumn,
@@ -44,10 +45,10 @@ export class Location {
   @Column({ name: 'country_code', length: 3, nullable: true })
   countryCode: string;
 
-  @Column({ type: 'decimal', precision: 10, scale: 7, nullable: true })
+  @Column({ type: 'decimal', precision: 10, scale: 7, transformer: numeric, nullable: true })
   latitude: number;
 
-  @Column({ type: 'decimal', precision: 10, scale: 7, nullable: true })
+  @Column({ type: 'decimal', precision: 10, scale: 7, transformer: numeric, nullable: true })
   longitude: number;
 
   @Column({ length: 100, nullable: true })

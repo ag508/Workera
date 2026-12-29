@@ -41,9 +41,6 @@ export class Interview {
   @Column({ nullable: true })
   title: string;
 
-  @Column({ type: 'int', nullable: true })
-  duration: number;
-
   @Column({ nullable: true })
   applicationId: string;
 
@@ -59,6 +56,10 @@ export class Interview {
 
   @Column({ type: 'timestamp' })
   scheduledAt: Date;
+
+  /** IANA zone the interview was booked in, used when writing to the candidate. */
+  @Column({ nullable: true })
+  timezone: string;
 
   @Column({ type: 'int', default: 60 })
   durationMinutes: number;

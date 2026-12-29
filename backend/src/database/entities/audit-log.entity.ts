@@ -17,16 +17,6 @@ export enum AuditAction {
   IMPORT = 'import',
 }
 
-export enum AuditEntityType {
-  CANDIDATE = 'candidate',
-  JOB = 'job',
-  APPLICATION = 'application',
-  RESUME = 'resume',
-  INTERVIEW = 'interview',
-  USER = 'user',
-  TENANT = 'tenant',
-}
-
 @Entity('audit_logs')
 @Index(['tenantId', 'createdAt'])
 @Index(['entityType', 'entityId'])
@@ -47,23 +37,18 @@ export class AuditLog {
   @Column({ type: 'simple-enum', enum: AuditAction })
   action: AuditAction;
 
-  @Column({ type: 'simple-enum', enum: AuditEntityType })
-  entityType: AuditEntityType;
+  /** First part of the route, such as `jobs`. The default is for entries from before this format. */
+  @Column({ default: 'record' })
+  entityType: string;
 
   @Column()
   entityId: string;
 
   @Column({ type: 'simple-json', nullable: true })
-  previousData: any;
-
-  @Column({ type: 'simple-json', nullable: true })
-  newData: any;
-
-  @Column({ type: 'simple-json', nullable: true })
   metadata: {
     ipAddress?: string;
     userAgent?: string;
-    reason?: string;
+    /** Names of the submitted fields. */
     changes?: string[];
   };
 
@@ -75,7 +60,4 @@ export class AuditLog {
 
   @Column({ default: false })
   isSensitive: boolean;
-
-  @Column({ nullable: true })
-  sessionId: string;
 }

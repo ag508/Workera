@@ -1,0 +1,144 @@
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { AiService } from '../ai/ai.service';
+import { Tenant } from '../database/entities/tenant.entity';
+import { WorkeraEmailService } from '../email/workera-email.service';
+
+export interface ZoomConnection {
+  accountId?: string;
+  clientId?: string;
+  clientSecret?: string;
+}
+
+export interface GoogleConnection {
+  clientId?: string;
+  clientSecret?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  expiresAt?: string;
+  /** The calendar that was connected, usually an email address. */
+  account?: string;
+}
+
+export interface Connections {
+  zoom?: ZoomConnection;
+  googleCalendar?: GoogleConnection;
+}
+
+export type Provider = keyof Connections;
+
+const MASK = '********';
+const SECRETS = ['clientSecret', 'accessToken', 'refreshToken'];
+
+/** What a company connected, stored in its settings. Secrets never leave the server. */
+@Injectable()
+export class ConnectionsService {
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly email: WorkeraEmailService,
+    private readonly ai: AiService,
+  ) {}
+
+  async stored(tenantId: string): Promise<Connections> {
+    const { settings } = await this.dataSource.manager.findOneByOrFail(Tenant, { id: tenantId });
+    return settings?.integrations || {};
+  }
+
+  async masked(tenantId: string): Promise<Connections> {
+    const { zoom = {}, googleCalendar = {} } = await this.stored(tenantId);
+    const mask = (connection: object) =>
+      Object.fromEntries(
+        Object.entries(connection).map(([key, v]) => [key, v && SECRETS.includes(key) ? MASK : v]),
+      );
+    return { zoom: mask(zoom), googleCalendar: mask(googleCalendar) };
+  }
+
+  /** The company's own Zoom app, or the one the server was set up with. */
+  async zoom(tenantId: string): Promise<Required<ZoomConnection> | null> {
+    const own = (await this.stored(tenantId)).zoom || {};
+    const { ZOOM_ACCOUNT_ID, ZOOM_CLIENT_ID, ZOOM_CLIENT_SECRET } = process.env;
+    const used = own.clientId
+      ? own
+      : { accountId: ZOOM_ACCOUNT_ID, clientId: ZOOM_CLIENT_ID, clientSecret: ZOOM_CLIENT_SECRET };
+    return used.accountId && used.clientId && used.clientSecret
+      ? (used as Required<ZoomConnection>)
+      : null;
+  }
+
+  async google(tenantId: string): Promise<GoogleConnection> {
+    const own = (await this.stored(tenantId)).googleCalendar || {};
+    if (own.clientId) return own;
+    const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET } = process.env;
+    return { ...own, clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_CLIENT_SECRET };
+  }
+
+  /** Merges what the settings page sends. A mask that comes back means "unchanged". */
+  async save(tenantId: string, changes: Connections): Promise<Connections> {
+    await this.update(tenantId, (current) => {
+      for (const provider of ['zoom', 'googleCalendar'] as const) {
+        const given = Object.fromEntries(
+          Object.entries(changes[provider] || {}).filter(([, v]) => v !== undefined && v !== MASK),
+        );
+        const before = current[provider] || {};
+        const after: GoogleConnection = { ...before, ...given };
+        if (provider === 'googleCalendar' && after.clientId !== before.clientId) {
+          // Tokens belong to the app they were issued to.
+          for (const key of ['accessToken', 'refreshToken', 'expiresAt', 'account']) delete after[key];
+        }
+        current[provider] = after;
+      }
+      return current;
+    });
+    return this.masked(tenantId);
+  }
+
+  saveGoogleTokens(tenantId: string, tokens: GoogleConnection): Promise<void> {
+    return this.update(tenantId, (current) => ({
+      ...current,
+      googleCalendar: { ...current.googleCalendar, ...tokens },
+    }));
+  }
+
+  /** Forgets everything, including the app credentials. */
+  disconnect(tenantId: string, provider: Provider): Promise<void> {
+    return this.update(tenantId, ({ [provider]: _removed, ...rest }) => rest);
+  }
+
+  async status(tenantId: string) {
+    const google = await this.google(tenantId);
+    return [
+      {
+        provider: 'googleCalendar',
+        name: 'Google Calendar and Meet',
+        managedBy: 'company',
+        connected: !!google.refreshToken,
+        /** Whether "Connect" can be offered without entering app credentials first. */
+        ready: !!(google.clientId && google.clientSecret),
+        account: google.account || null,
+      },
+      {
+        provider: 'zoom',
+        name: 'Zoom',
+        managedBy: 'company',
+        connected: !!(await this.zoom(tenantId)),
+      },
+      { provider: 'email', name: 'Email', managedBy: 'server', connected: this.email.isReady() },
+      { provider: 'ai', name: 'AI assistance', managedBy: 'server', connected: this.ai.isEnabled() },
+    ];
+  }
+
+  /** Settings are one JSON column, so writers take turns. */
+  private async update(tenantId: string, change: (current: Connections) => Connections): Promise<void> {
+    await this.dataSource.transaction(async (manager) => {
+      const tenant = await manager.findOne(Tenant, {
+        where: { id: tenantId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!tenant) throw new BadRequestException('Company not found');
+      const integrations = change({ ...tenant.settings?.integrations });
+      await manager.update(Tenant, tenantId, {
+        settings: { ...tenant.settings, integrations } as any,
+      });
+    });
+  }
+}

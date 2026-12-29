@@ -1,490 +1,153 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { motion } from 'framer-motion';
-import {
-  Users,
-  Briefcase,
-  Clock,
-  Calendar,
-  ArrowRight,
-  MoreHorizontal,
-  Star,
-  Zap,
-  Eye,
-  Loader2,
-  AlertCircle
-} from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { apiClient } from '@/lib/services/api-client';
+import type { ReactNode } from 'react';
+import { PipelineRibbon } from '@/components/brand/ribbon';
+import { ButtonLink } from '@/components/ui/button';
+import { Empty, Load, PageHeader, Section, Status } from '@/components/ui/display';
+import { team } from '@/lib/api/team';
+import type { Interview } from '@/lib/api/types';
+import { daysFromNow, formatAgo, formatDay, formatTime, fullName, isPast, plural } from '@/lib/format';
+import { INTERVIEW_TYPE } from '@/lib/labels';
+import { useCan, useMe } from '@/lib/session';
 
-interface DashboardMetrics {
-  totalJobs: number;
-  activeJobs: number;
-  totalCandidates: number;
-  totalApplications: number;
-  upcomingInterviews: number;
-}
+const isOpen = (i: Interview) => !['completed', 'cancelled'].includes(i.status);
+const isOver = (i: Interview) => isPast(i.scheduledAt, i.durationMinutes);
 
-interface HiringFunnel {
-  applied: number;
-  screening: number;
-  shortlisted: number;
-  interview: number;
-  offer: number;
-  hired: number;
-  rejected: number;
-}
+export default function OverviewPage() {
+  const can = useCan();
+  const me = useMe().data;
+  const dashboard = useQuery({ queryKey: ['dashboard'], queryFn: team.analytics.dashboard });
+  const jobs = useQuery({ queryKey: ['jobs'], queryFn: team.jobs.list });
+  const interviews = useQuery({ queryKey: ['interviews'], queryFn: team.interviews.list });
+  const activity = useQuery({ queryKey: ['activity'], queryFn: () => team.activity({ limit: 8 }) });
 
-interface Activity {
-  id: string;
-  actorName: string;
-  description: string;
-  entityName: string;
-  createdAt: string;
-  activityType: string;
-}
-
-interface Job {
-  id: string;
-  title: string;
-  status: string;
-  applications?: { id: string }[];
-  viewCount?: number;
-}
-
-interface Interview {
-  id: string;
-  scheduledAt: string;
-  type: string;
-  application?: {
-    candidate?: {
-      firstName: string;
-      lastName: string;
-    };
-    job?: {
-      title: string;
-    };
-  };
-}
-
-export default function DashboardPage() {
-  const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
-  const [funnel, setFunnel] = useState<HiringFunnel | null>(null);
-  const [activities, setActivities] = useState<Activity[]>([]);
-  const [jobs, setJobs] = useState<Job[]>([]);
-  const [interviews, setInterviews] = useState<Interview[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    fetchDashboardData();
-  }, []);
-
-  const fetchDashboardData = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-
-      // Fetch all dashboard data in parallel
-      const [metricsRes, funnelRes, activitiesRes, jobsRes, interviewsRes] = await Promise.all([
-        apiClient.get<DashboardMetrics>('/analytics/dashboard'),
-        apiClient.get<HiringFunnel>('/analytics/hiring-funnel'),
-        apiClient.get<{ activities: Activity[] }>('/activity-feed', { limit: '5' }),
-        apiClient.get<Job[]>('/jobs'),
-        apiClient.get<Interview[]>('/interviews'),
-      ]);
-
-      setMetrics(metricsRes);
-      setFunnel(funnelRes);
-      setActivities(activitiesRes.activities || []);
-      setJobs(jobsRes || []);
-      setInterviews(interviewsRes || []);
-    } catch (err) {
-      console.error('Failed to fetch dashboard data:', err);
-      setError('Failed to load dashboard data. Please ensure the backend is running.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Calculate stats from metrics
-  const stats = metrics ? [
-    {
-      label: 'Active Jobs',
-      value: metrics.activeJobs.toString(),
-      change: `${metrics.totalJobs} total`,
-      trend: 'up',
-      icon: Briefcase,
-      color: 'from-blue-500 to-blue-600'
-    },
-    {
-      label: 'Total Candidates',
-      value: metrics.totalCandidates.toString(),
-      change: 'in database',
-      trend: 'up',
-      icon: Users,
-      color: 'from-purple-500 to-purple-600'
-    },
-    {
-      label: 'Applications',
-      value: metrics.totalApplications.toString(),
-      change: 'received',
-      trend: 'up',
-      icon: Calendar,
-      color: 'from-amber-500 to-amber-600'
-    },
-    {
-      label: 'Interviews',
-      value: metrics.upcomingInterviews.toString(),
-      change: 'upcoming',
-      trend: 'up',
-      icon: Clock,
-      color: 'from-emerald-500 to-emerald-600'
-    },
-  ] : [];
-
-  // Calculate pipeline data from funnel
-  const maxCount = funnel ? Math.max(funnel.applied, 1) : 1;
-  const pipelineData = funnel ? [
-    { stage: 'Applied', count: funnel.applied, color: 'bg-blue-500' },
-    { stage: 'Screening', count: funnel.screening, color: 'bg-purple-500' },
-    { stage: 'Interview', count: funnel.interview, color: 'bg-amber-500' },
-    { stage: 'Offer', count: funnel.offer, color: 'bg-emerald-500' },
-    { stage: 'Hired', count: funnel.hired, color: 'bg-primary' },
-  ] : [];
-
-  // Get top jobs with most applications
-  const topJobs = jobs
-    .filter(job => job.status === 'posted')
-    .slice(0, 3)
-    .map(job => ({
-      id: job.id,
-      title: job.title,
-      applicants: job.applications?.length || 0,
-      views: job.viewCount || (job.applications?.length || 0) * 8 + 50, // Estimate based on applications
-      status: 'Active',
-    }));
-
-  // Format interviews for display
-  const upcomingInterviews = interviews
-    .filter(i => new Date(i.scheduledAt) > new Date())
-    .slice(0, 3)
-    .map(interview => ({
-      id: interview.id,
-      name: interview.application?.candidate
-        ? `${interview.application.candidate.firstName} ${interview.application.candidate.lastName}`
-        : 'Unknown',
-      role: interview.application?.job?.title || 'Unknown Position',
-      time: new Date(interview.scheduledAt).toLocaleTimeString('en-US', {
-        hour: 'numeric',
-        minute: '2-digit',
-        hour12: true
-      }),
-      avatar: `https://i.pravatar.cc/100?u=${interview.id}`,
-    }));
-
-  // Format time ago
-  const timeAgo = (date: string) => {
-    const seconds = Math.floor((new Date().getTime() - new Date(date).getTime()) / 1000);
-    if (seconds < 60) return 'just now';
-    if (seconds < 3600) return `${Math.floor(seconds / 60)} mins ago`;
-    if (seconds < 86400) return `${Math.floor(seconds / 3600)} hours ago`;
-    return `${Math.floor(seconds / 86400)} days ago`;
-  };
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-96">
-        <div className="text-center">
-          <Loader2 className="h-8 w-8 animate-spin text-primary mx-auto mb-4" />
-          <p className="text-gray-500">Loading dashboard data...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="flex items-center justify-center h-96">
-        <div className="text-center max-w-md">
-          <AlertCircle className="h-12 w-12 text-red-500 mx-auto mb-4" />
-          <h2 className="text-lg font-semibold text-gray-900 mb-2">Unable to Load Dashboard</h2>
-          <p className="text-gray-500 mb-4">{error}</p>
-          <button
-            onClick={fetchDashboardData}
-            className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors"
-          >
-            Try Again
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
 
   return (
-    <div className="space-y-8">
-      {/* Welcome Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <motion.h1
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="text-2xl font-bold text-gray-900"
-          >
-            Good morning, Sarah!
-          </motion.h1>
-          <p className="text-gray-500 mt-1">Here's what's happening with your recruitment pipeline today.</p>
+    <>
+      <PageHeader title={me?.firstName ? `${greeting}, ${me.firstName}` : 'Overview'} tab="Dashboard" />
+      <Load query={dashboard} rows={2}>
+        {(d) => {
+          const counts = Object.fromEntries(d.stages.map((s) => [s.status, s.count]));
+          return d.totalJobs === 0 ? (
+            <Empty title="Start with a job" action={can.write && <><ButtonLink href="/dashboard/jobs/new">Create a job</ButtonLink><ButtonLink look="secondary" href="/dashboard/requisitions/new">Request headcount first</ButtonLink></>}>
+              Publish it and it appears on your careers page. Everyone who applies then moves through your pipeline here.
+            </Empty>
+          ) : (
+            <>
+              <PipelineRibbon counts={counts} href={(stage) => `/dashboard/applications?status=${stage}`} />
+              <p className="mt-3 text-slate">
+                {plural(d.newApplications, 'new application')} this month, for {plural(d.activeJobs, 'open job')}.
+              </p>
+            </>
+          );
+        }}
+      </Load>
+
+      <div className="mt-11 grid gap-x-14 gap-y-11 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="grid content-start gap-11">
+          <NeedsYou interviews={interviews.data} waiting={dashboard.data?.stages.find((s) => s.status === 'applied')?.count} />
+          <Section title="Open jobs" action={<ButtonLink look="quiet" size="sm" href="/dashboard/jobs">All jobs</ButtonLink>}>
+            <Load query={jobs}>
+              {(all) => {
+                const open = all.filter((j) => j.status === 'posted').sort((a, b) => (b.applicantCount || 0) - (a.applicantCount || 0));
+                const most = Math.max(1, ...open.map((j) => j.applicantCount || 0));
+                return open.length ? (
+                  <ul className="divide-y divide-line border-y border-line">
+                    {open.slice(0, 6).map((job) => (
+                      <li key={job.id}>
+                        <Link href={`/dashboard/jobs/${job.id}`} className="grid grid-cols-[minmax(0,1fr)_7rem_5.5rem] items-center gap-4 py-3 hover:bg-mist/60">
+                          <span className="min-w-0"><span className="block truncate font-semibold">{job.title}</span><span className="block truncate text-slate">{job.location || 'No location'}</span></span>
+                          <span className="h-1.5 rounded-full bg-mist" aria-hidden><span className="block h-full rounded-full bg-green" style={{ width: `${(100 * (job.applicantCount || 0)) / most}%` }} /></span>
+                          <span className="tabular text-right text-slate">{plural(job.applicantCount || 0, 'applicant')}</span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="text-slate">No job is open right now.</p>;
+              }}
+            </Load>
+          </Section>
         </div>
-        <Link
-          href="/dashboard/jobs/create"
-          className="flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-primary/25 transition-all hover:bg-primary/90"
-        >
-          <Zap className="h-4 w-4" />
-          Quick Post Job
-        </Link>
+        <div className="grid content-start gap-11">
+          <Section title="Next interviews" action={<ButtonLink look="quiet" size="sm" href="/dashboard/interviews">All interviews</ButtonLink>}>
+            <Load query={interviews} rows={3}>
+              {(all) => {
+                const next = all.filter((i) => isOpen(i) && !isOver(i)).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt)).slice(0, 5);
+                return next.length ? (
+                  <ul className="grid gap-4">
+                    {next.map((i) => {
+                      const days = daysFromNow(i.scheduledAt);
+                      return (
+                        <li key={i.id} className="flex gap-4">
+                          <span className="w-20 shrink-0"><span className="block font-semibold">{days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : formatDay(i.scheduledAt)}</span><span className="tabular block text-slate">{formatTime(i.scheduledAt)}</span></span>
+                          <span className="min-w-0"><Link href={`/dashboard/applications/${i.applicationId}`} className="font-semibold hover:underline">{fullName(i.application?.candidate)}</Link><span className="block text-slate">{INTERVIEW_TYPE[i.type]} for {i.application?.job?.title}</span></span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : <p className="text-slate">No interview is planned.</p>;
+              }}
+            </Load>
+          </Section>
+          <Section title="Latest">
+            <Load query={activity} rows={5}>
+              {({ activities }) => activities.length ? (
+                <ul className="grid gap-3">
+                  {activities.map((a) => <li key={a.id} className="flex justify-between gap-4"><span>{a.description}</span><time className="shrink-0 text-xs leading-5 text-slate" dateTime={a.createdAt}>{formatAgo(a.createdAt)}</time></li>)}
+                </ul>
+              ) : <p className="text-slate">What you and your team do shows up here.</p>}
+            </Load>
+          </Section>
+        </div>
       </div>
+    </>
+  );
+}
 
-      {/* Stats Grid */}
-      <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-        {stats.map((stat, i) => (
-          <motion.div
-            key={i}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: i * 0.1 }}
-            className="group relative overflow-hidden rounded-2xl bg-white p-6 border border-gray-100 shadow-sm hover:shadow-lg transition-all"
-          >
-            <div className={`absolute top-0 right-0 w-32 h-32 bg-gradient-to-br ${stat.color} opacity-5 rounded-bl-full group-hover:opacity-10 transition-opacity`} />
-            <div className={`h-12 w-12 rounded-xl bg-gradient-to-br ${stat.color} flex items-center justify-center mb-4`}>
-              <stat.icon className="h-6 w-6 text-white" />
-            </div>
-            <div className="text-3xl font-bold text-gray-900">{stat.value}</div>
-            <div className="flex items-center justify-between mt-1">
-              <span className="text-sm text-gray-500">{stat.label}</span>
-              <span className="text-xs font-semibold text-green-600">
-                {stat.change}
-              </span>
-            </div>
-          </motion.div>
-        ))}
-      </div>
+function NeedsYou({ interviews = [], waiting = 0 }: { interviews?: Interview[]; waiting?: number }) {
+  const me = useMe().data;
+  const queue = useQuery({ queryKey: ['requisitions', 'queue'], queryFn: team.requisitions.queue });
+  const unread = useQuery({ queryKey: ['messages', 'unread'], queryFn: team.messages.unread });
+  const offers = useQuery({ queryKey: ['applications', 'offers'], queryFn: () => team.applications.list({ status: 'offer', limit: 50 }) });
 
-      {/* Main Content Grid */}
-      <div className="grid gap-8 lg:grid-cols-3">
-        {/* Pipeline Overview */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.2 }}
-          className="lg:col-span-2 rounded-2xl bg-white p-6 border border-gray-100 shadow-sm"
-        >
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-lg font-semibold text-gray-900">Hiring Pipeline</h2>
-            <Link href="/dashboard/analytics" className="text-sm font-medium text-primary hover:underline flex items-center gap-1">
-              View Details <ArrowRight className="h-4 w-4" />
-            </Link>
-          </div>
+  const items: { key: string; href: string; what: ReactNode; about: string; flag?: ReactNode }[] = [
+    ...(queue.data || []).map(({ requisition, slaStatus, approval }) => ({
+      key: approval.id,
+      href: `/dashboard/requisitions/${requisition.id}`,
+      what: `Decide on ${requisition.jobTitle}`,
+      about: `${requisition.requisitionNumber}, requested by ${requisition.hiringManagerName}`,
+      flag: slaStatus === 'OVERDUE' ? <Status tone="bad">Overdue</Status> : slaStatus === 'WARNING' ? <Status tone="warning">Due soon</Status> : null,
+    })),
+    ...interviews
+      .filter((i) => isOpen(i) && isOver(i) && (!i.interviewerId || i.interviewerId === me?.id))
+      .map((i) => ({ key: i.id, href: `/dashboard/applications/${i.applicationId}`, what: `Give feedback on ${fullName(i.application?.candidate)}`, about: `Interviewed ${formatDay(i.scheduledAt)} for ${i.application?.job?.title}` })),
+    ...(offers.data?.data || [])
+      .filter((a) => a.offer && !a.offer.response && daysFromNow(a.offer.responseDeadline) < 3)
+      .map((a) => ({ key: a.id, href: `/dashboard/applications/${a.id}`, what: `Follow up on the offer to ${fullName(a.candidate)}`, about: `Answer due ${formatDay(a.offer!.responseDeadline)}` })),
+    ...(unread.data?.count ? [{ key: 'inbox', href: '/dashboard/inbox', what: `Read ${plural(unread.data.count, 'new message')}`, about: 'From candidates and colleagues' }] : []),
+    ...(waiting ? [{ key: 'applied', href: '/dashboard/applications?status=applied', what: `Review ${plural(waiting, 'new applicant')}`, about: 'Not looked at yet' }] : []),
+  ];
 
-          {/* Pipeline Visualization */}
-          <div className="space-y-4">
-            {pipelineData.map((stage, i) => (
-              <div key={i} className="group">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-sm font-medium text-gray-700">{stage.stage}</span>
-                  <span className="text-sm font-semibold text-gray-900">{stage.count}</span>
-                </div>
-                <div className="h-3 w-full bg-gray-100 rounded-full overflow-hidden">
-                  <motion.div
-                    initial={{ width: 0 }}
-                    animate={{ width: `${(stage.count / maxCount) * 100}%` }}
-                    transition={{ delay: 0.3 + i * 0.1, duration: 0.8 }}
-                    className={`h-full ${stage.color} rounded-full`}
-                  />
-                </div>
-              </div>
+  return (
+    <Section title="Needs you">
+      <Load query={queue} rows={3}>
+        {() => items.length ? (
+          <ul className="divide-y divide-line border-y border-line">
+            {items.slice(0, 8).map((item) => (
+              <li key={item.key}>
+                <Link href={item.href} className="flex items-center justify-between gap-4 py-3 hover:bg-mist/60">
+                  <span><span className="block font-semibold">{item.what}</span><span className="block text-slate">{item.about}</span></span>
+                  {item.flag}
+                </Link>
+              </li>
             ))}
-          </div>
-
-          {/* Conversion Stats */}
-          {funnel && funnel.applied > 0 && (
-            <div className="mt-6 pt-6 border-t border-gray-100 grid grid-cols-3 gap-4">
-              <div className="text-center">
-                <div className="text-2xl font-bold text-gray-900">
-                  {Math.round((funnel.screening / funnel.applied) * 100)}%
-                </div>
-                <div className="text-xs text-gray-500">Screen Rate</div>
-              </div>
-              <div className="text-center">
-                <div className="text-2xl font-bold text-gray-900">
-                  {Math.round((funnel.interview / Math.max(funnel.screening, 1)) * 100)}%
-                </div>
-                <div className="text-xs text-gray-500">Interview Rate</div>
-              </div>
-              <div className="text-center">
-                <div className="text-2xl font-bold text-primary">
-                  {Math.round((funnel.offer / Math.max(funnel.interview, 1)) * 100)}%
-                </div>
-                <div className="text-xs text-gray-500">Offer Rate</div>
-              </div>
-            </div>
-          )}
-        </motion.div>
-
-        {/* Upcoming Interviews */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.3 }}
-          className="rounded-2xl bg-white p-6 border border-gray-100 shadow-sm"
-        >
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-lg font-semibold text-gray-900">Upcoming Interviews</h2>
-            <span className="badge badge-primary">{upcomingInterviews.length} scheduled</span>
-          </div>
-
-          {upcomingInterviews.length > 0 ? (
-            <div className="space-y-4">
-              {upcomingInterviews.map((interview, i) => (
-                <motion.div
-                  key={interview.id}
-                  initial={{ opacity: 0, x: 20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 0.4 + i * 0.1 }}
-                  className="flex items-center gap-4 p-4 rounded-xl bg-gray-50 hover:bg-gray-100 transition-colors cursor-pointer group"
-                >
-                  <img
-                    src={interview.avatar}
-                    alt={interview.name}
-                    className="h-12 w-12 rounded-xl object-cover"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <p className="font-semibold text-gray-900 truncate">{interview.name}</p>
-                    <p className="text-sm text-gray-500 truncate">{interview.role}</p>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-sm font-semibold text-gray-900">{interview.time}</div>
-                    <button className="text-xs text-primary hover:underline opacity-0 group-hover:opacity-100 transition-opacity">
-                      Join
-                    </button>
-                  </div>
-                </motion.div>
-              ))}
-            </div>
-          ) : (
-            <div className="text-center py-8 text-gray-500">
-              <Calendar className="h-8 w-8 mx-auto mb-2 text-gray-400" />
-              <p>No upcoming interviews</p>
-            </div>
-          )}
-
-          <Link
-            href="/dashboard/interviews"
-            className="mt-4 flex items-center justify-center gap-2 w-full py-3 rounded-xl border border-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
-          >
-            <Calendar className="h-4 w-4" />
-            View All Interviews
-          </Link>
-        </motion.div>
-      </div>
-
-      {/* Bottom Grid */}
-      <div className="grid gap-8 lg:grid-cols-2">
-        {/* Top Performing Jobs */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.4 }}
-          className="rounded-2xl bg-white p-6 border border-gray-100 shadow-sm"
-        >
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-lg font-semibold text-gray-900">Active Jobs</h2>
-            <Link href="/dashboard/jobs" className="text-sm font-medium text-primary hover:underline">
-              View all
-            </Link>
-          </div>
-
-          {topJobs.length > 0 ? (
-            <div className="space-y-4">
-              {topJobs.map((job, i) => (
-                <div
-                  key={job.id}
-                  className="flex items-center justify-between p-4 rounded-xl border border-gray-100 hover:border-primary/20 hover:shadow-sm transition-all"
-                >
-                  <div className="flex items-center gap-4">
-                    <div className={`h-10 w-10 rounded-xl flex items-center justify-center ${
-                      i === 0 ? 'bg-amber-100 text-amber-600' :
-                      i === 1 ? 'bg-gray-100 text-gray-600' :
-                      'bg-orange-100 text-orange-600'
-                    }`}>
-                      <Star className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <p className="font-semibold text-gray-900">{job.title}</p>
-                      <div className="flex items-center gap-4 text-xs text-gray-500 mt-1">
-                        <span className="flex items-center gap-1"><Users className="h-3 w-3" />{job.applicants} applicants</span>
-                        <span className="flex items-center gap-1"><Eye className="h-3 w-3" />{job.views} views</span>
-                      </div>
-                    </div>
-                  </div>
-                  <span className="badge badge-success">{job.status}</span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="text-center py-8 text-gray-500">
-              <Briefcase className="h-8 w-8 mx-auto mb-2 text-gray-400" />
-              <p>No active jobs</p>
-              <Link href="/dashboard/jobs/create" className="text-primary text-sm hover:underline">
-                Create your first job
-              </Link>
-            </div>
-          )}
-        </motion.div>
-
-        {/* Recent Activity */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.5 }}
-          className="rounded-2xl bg-white p-6 border border-gray-100 shadow-sm"
-        >
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-lg font-semibold text-gray-900">Recent Activity</h2>
-            <button className="text-sm font-medium text-primary hover:underline">View all</button>
-          </div>
-
-          {activities.length > 0 ? (
-            <div className="space-y-4">
-              {activities.map((item) => (
-                <div key={item.id} className="flex gap-4 group">
-                  <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary font-bold">
-                    {(item.actorName || 'S').charAt(0)}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm text-gray-600">
-                      <span className="font-semibold text-gray-900">{item.actorName || 'System'}</span>{' '}
-                      {item.description}
-                      {item.entityName && (
-                        <span className="font-semibold text-primary"> {item.entityName}</span>
-                      )}
-                    </p>
-                    <p className="text-xs text-gray-400 mt-1">{timeAgo(item.createdAt)}</p>
-                  </div>
-                  <button className="opacity-0 group-hover:opacity-100 transition-opacity p-2 rounded-lg hover:bg-gray-100">
-                    <MoreHorizontal className="h-4 w-4 text-gray-400" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="text-center py-8 text-gray-500">
-              <Clock className="h-8 w-8 mx-auto mb-2 text-gray-400" />
-              <p>No recent activity</p>
-            </div>
-          )}
-        </motion.div>
-      </div>
-    </div>
+          </ul>
+        ) : <p className="text-slate">You are up to date. Approvals, feedback and replies that wait for you are listed here.</p>}
+      </Load>
+    </Section>
   );
 }

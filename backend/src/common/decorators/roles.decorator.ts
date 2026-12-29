@@ -1,26 +1,12 @@
 import { SetMetadata } from '@nestjs/common';
+import { UserRole } from '../../database/entities/user.entity';
 
-export enum UserRole {
-  HIRING_MANAGER = 'HIRING_MANAGER',
-  RECRUITER = 'RECRUITER',
-  HRBP = 'HRBP',
-  FINANCE_APPROVER = 'FINANCE_APPROVER',
-  DEPT_HEAD = 'DEPT_HEAD',
-  EXECUTIVE = 'EXECUTIVE',
-  SYSTEM_ADMIN = 'SYSTEM_ADMIN',
-  AUDITOR = 'AUDITOR',
-}
+export { UserRole };
 
 export const ROLES_KEY = 'roles';
 
-/**
- * Decorator to specify which roles can access an endpoint
- *
- * @example
- * @Roles(UserRole.SYSTEM_ADMIN, UserRole.HRBP)
- * @Get('admin/settings')
- * getAdminSettings() {
- *   return this.settingsService.getAll();
- * }
- */
+/** Restrict an endpoint (or controller) to recruiter-side users holding one of these roles. */
 export const Roles = (...roles: UserRole[]) => SetMetadata(ROLES_KEY, roles);
+
+/** Open to every teammate, including viewers: own account, inbox, searches, assigned approvals. */
+export const AnyRole = () => Roles(...Object.values(UserRole));

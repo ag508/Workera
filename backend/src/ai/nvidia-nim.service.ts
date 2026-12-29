@@ -119,59 +119,25 @@ export class NvidiaNimService {
     }
   }
 
-  /** Embedding vector. Uses NVIDIA NIM embedding model when available. */
-  async embed(text: string): Promise<{ embedding: number[]; model: string; dimensions: number }> {
-    if (!this.client) {
-      return this.deterministicEmbedding(text);
-    }
-    try {
-      const { data } = await this.client.post('/embeddings', {
-        model: this.embeddingModel,
-        input: [text],
-        input_type: 'query',
-        encoding_format: 'float',
-        truncate: 'END',
-      });
-      const vec: number[] = data?.data?.[0]?.embedding;
-      if (!Array.isArray(vec)) throw new Error('Invalid embedding shape');
-      return { embedding: vec, model: this.embeddingModel, dimensions: vec.length };
-    } catch (err) {
-      this.logger.warn(
-        `Embedding via NIM failed (${(err as Error).message}); using deterministic fallback`,
-      );
-      return this.deterministicEmbedding(text);
-    }
+  get embeddingModelName(): string {
+    return this.embeddingModel;
   }
 
-  /**
-   * Deterministic 384-dim pseudo-embedding: hashes tokens into buckets.
-   * Not semantic-quality, but stable and non-zero so cosine similarity produces
-   * meaningful relative ordering for lexical overlap when the real model is unavailable.
-   */
-  private deterministicEmbedding(text: string): {
-    embedding: number[];
-    model: string;
-    dimensions: number;
-  } {
-    const dim = 384;
-    const vec = new Array<number>(dim).fill(0);
-    const tokens = text
-      .toLowerCase()
-      .match(/[a-z0-9+#.]{2,}/g) || [];
-    for (const tok of tokens) {
-      let h = 2166136261;
-      for (let i = 0; i < tok.length; i++) {
-        h ^= tok.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-      }
-      const idx = Math.abs(h) % dim;
-      vec[idx] += 1;
+  /** One vector per text, in the same order. */
+  async embed(texts: string[], type: 'query' | 'passage'): Promise<number[][]> {
+    if (!this.client) throw new Error('NVIDIA NIM client not configured');
+    const { data } = await this.client.post('/embeddings', {
+      model: this.embeddingModel,
+      input: texts,
+      input_type: type,
+      encoding_format: 'float',
+      truncate: 'END',
+    });
+    const rows: { index: number; embedding: number[] }[] = data?.data || [];
+    const vectors = [...rows].sort((a, b) => a.index - b.index).map((r) => r.embedding);
+    if (vectors.length !== texts.length || !vectors.every(Array.isArray)) {
+      throw new Error('Unexpected embedding response');
     }
-    // L2 normalize
-    let norm = 0;
-    for (const v of vec) norm += v * v;
-    norm = Math.sqrt(norm) || 1;
-    for (let i = 0; i < dim; i++) vec[i] /= norm;
-    return { embedding: vec, model: 'deterministic-fallback', dimensions: dim };
+    return vectors;
   }
 }

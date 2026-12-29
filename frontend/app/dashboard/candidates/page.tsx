@@ -1,404 +1,194 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import Link from 'next/link';
-import { motion } from 'framer-motion';
-import { Search, Filter, MoreHorizontal, Mail, Phone, MapPin, FileText, X, Loader2, Star, ChevronDown, Grid, List, Users, SlidersHorizontal, Send } from 'lucide-react';
-import { candidatesService, Candidate } from '@/lib/services/candidates';
-import { MOCK_RESUME_TEXT } from '@/lib/demo-data';
-import { getTenantId } from '@/lib/utils';
+import { useQuery } from '@tanstack/react-query';
+import { useRouter } from 'next/navigation';
+import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Empty, Load, PageHeader, Pages, RowLink, Table, Tabs, Tags } from '@/components/ui/display';
+import { Form, Input, Notice, SearchBox, Textarea } from '@/components/ui/form';
+import { Dialog, Menu } from '@/components/ui/overlay';
+import { save as saveFile, toUpload } from '@/lib/api/client';
+import { team } from '@/lib/api/team';
+import { parseCsv, toCsv } from '@/lib/csv';
+import { formatDay, fullName, plural, splitList } from '@/lib/format';
+import { useAction, useParam } from '@/lib/query';
+import { useCan } from '@/lib/session';
 
-const statusColors: Record<string, string> = {
-  'Applied': 'bg-blue-100 text-blue-700 border-blue-200',
-  'Screening': 'bg-purple-100 text-purple-700 border-purple-200',
-  'Interview': 'bg-amber-100 text-amber-700 border-amber-200',
-  'Offer': 'bg-emerald-100 text-emerald-700 border-emerald-200',
-  'Hired': 'bg-green-100 text-green-700 border-green-200',
-  'Rejected': 'bg-red-100 text-red-700 border-red-200',
-};
+const PAGE = 25;
 
 export default function CandidatesPage() {
-  const [candidates, setCandidates] = useState<Candidate[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedCandidate, setSelectedCandidate] = useState<any>(null);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
-  const [showMessageModal, setShowMessageModal] = useState(false);
-  const [messageCandidate, setMessageCandidate] = useState<any>(null);
-  const [messageData, setMessageData] = useState({ subject: '', content: '' });
-  const [sendingMessage, setSendingMessage] = useState(false);
-  const tenantId = getTenantId();
-
-  useEffect(() => {
-    async function fetchCandidates() {
-      try {
-        const data = await candidatesService.getAll();
-        setCandidates(data);
-      } catch (error) {
-        console.error("Failed to fetch candidates:", error);
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchCandidates();
-  }, []);
-
-  const filteredCandidates = candidates.filter(c =>
-    `${c.firstName} ${c.lastName}`.toLowerCase().includes(searchQuery.toLowerCase())
+  const can = useCan();
+  const [adding, setAdding] = useParam('add');
+  const [importing, setImporting] = useState(false);
+  const [mode, setMode] = useParam('by', 'words');
+  return (
+    <>
+      <PageHeader title="Candidates">
+        {can.write && <><Button look="secondary" onClick={() => setImporting(true)}>Import a list</Button><Button onClick={() => setAdding('1')}>Add candidate</Button></>}
+      </PageHeader>
+      <Tabs value={mode} onChange={setMode} items={[{ value: 'words', label: 'Everyone' }, { value: 'need', label: 'Search by need' }]} />
+      {mode === 'need' ? <ByNeed /> : <Everyone />}
+      <AddDialog open={!!adding} onClose={() => setAdding('')} />
+      <ImportDialog open={importing} onClose={() => setImporting(false)} />
+    </>
   );
+}
 
-  const openMessageModal = (candidate: any, fullName: string) => {
-    setMessageCandidate({ ...candidate, fullName });
-    setMessageData({ subject: '', content: '' });
-    setShowMessageModal(true);
-  };
-
-  const sendMessage = async () => {
-    if (!messageCandidate || !messageData.subject || !messageData.content) return;
-    setSendingMessage(true);
-
-    // Get current user from localStorage
-    const userStr = localStorage.getItem('recruiter_user');
-    const user = userStr ? JSON.parse(userStr) : { firstName: 'Recruiter', email: 'recruiter@workera.ai' };
-
-    try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: messageCandidate.email,
-          toName: messageCandidate.fullName,
-          subject: messageData.subject,
-          content: messageData.content,
-          senderName: `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'Recruiter',
-          senderEmail: user.email || 'recruiter@workera.ai',
-          candidateId: messageCandidate.id,
-          sendEmailNotification: true,
-          tenantId,
-        }),
-      });
-
-      if (res.ok) {
-        setShowMessageModal(false);
-        setMessageCandidate(null);
-        setMessageData({ subject: '', content: '' });
-        alert('Message sent successfully!');
-      } else {
-        throw new Error('Failed to send message');
-      }
-    } catch (error) {
-      console.error('Failed to send message:', error);
-      alert('Failed to send message. Please try again.');
-    } finally {
-      setSendingMessage(false);
-    }
-  };
+function Everyone() {
+  const can = useCan();
+  const [search, setSearch] = useParam('q');
+  const [page, setPage] = useParam('page', '1');
+  const [selected, setSelected] = useState<string[]>([]);
+  const [dialog, setDialog] = useState<'tag' | 'email' | 'delete'>();
+  const filters = { searchTerm: search || undefined, page: Number(page), limit: PAGE };
+  const query = useQuery({ queryKey: ['candidates', filters], queryFn: () => team.candidates.search(filters), placeholderData: (old) => old });
+  const done = () => { setDialog(undefined); setSelected([]); };
+  const tag = useAction((tags: string[]) => team.candidates.tag(selected, tags), { done: 'Tags added', then: done, quiet: true });
+  const email = useAction((v: { subject: string; message: string }) => team.candidates.email(selected, v.subject, v.message), { done: (r) => `Sent to ${plural(r.sent, 'person', 'people')}${r.failed ? `, ${r.failed} skipped or failed` : ''}`, then: done, quiet: true });
+  const remove = useAction(() => team.candidates.remove(selected), { done: (r) => `${plural(r.deleted, 'candidate')} deleted${r.failed ? `, ${r.failed} could not be deleted` : ''}`, then: done });
+  const exportCsv = useAction(() => team.candidates.exportMany(selected), { then: (rows) => saveFile(new Blob([toCsv(rows)], { type: 'text/csv' }), 'candidates.csv') });
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Candidates</h1>
-          <p className="text-gray-500 mt-1">Manage and track your candidate pipeline</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <button className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">
-            <SlidersHorizontal className="h-4 w-4" />
-            Filters
-            <ChevronDown className="h-4 w-4" />
-          </button>
-          <Link
-            href="/dashboard/settings/integrations"
-            className="flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-primary/25 hover:bg-primary/90 transition-colors"
-          >
-            <Users className="h-4 w-4" />
-            Import Candidates
-          </Link>
-        </div>
-      </div>
-
-      {/* Search & View Toggle */}
-      <div className="flex items-center gap-4">
-        <div className="relative flex-1">
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-          <input
-            type="text"
-            placeholder="Search candidates by name, skills, or location..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full rounded-xl border border-gray-200 bg-white py-3 pl-11 pr-4 text-sm placeholder:text-gray-400 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all"
-          />
-        </div>
-        <div className="flex items-center rounded-xl border border-gray-200 bg-white p-1">
-          <button
-            onClick={() => setViewMode('list')}
-            className={`p-2 rounded-lg transition-colors ${viewMode === 'list' ? 'bg-gray-100 text-gray-900' : 'text-gray-400 hover:text-gray-600'}`}
-          >
-            <List className="h-4 w-4" />
-          </button>
-          <button
-            onClick={() => setViewMode('grid')}
-            className={`p-2 rounded-lg transition-colors ${viewMode === 'grid' ? 'bg-gray-100 text-gray-900' : 'text-gray-400 hover:text-gray-600'}`}
-          >
-            <Grid className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* Stats Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        {[
-          { label: 'Total', value: candidates.length, color: 'text-gray-900' },
-          { label: 'In Review', value: Math.floor(candidates.length * 0.4), color: 'text-blue-600' },
-          { label: 'Interviewing', value: Math.floor(candidates.length * 0.25), color: 'text-amber-600' },
-          { label: 'Shortlisted', value: Math.floor(candidates.length * 0.15), color: 'text-emerald-600' },
-        ].map((stat, i) => (
-          <div key={i} className="rounded-xl bg-white p-4 border border-gray-100">
-            <div className={`text-2xl font-bold ${stat.color}`}>{stat.value}</div>
-            <div className="text-sm text-gray-500">{stat.label}</div>
+    <>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <SearchBox value={search} onSearch={setSearch} placeholder="Find by name, email or skill" />
+        {selected.length > 0 && (
+          <div className="ml-auto flex items-center gap-3">
+            <span className="text-slate">{selected.length} selected</span>
+            <Button size="sm" look="quiet" onClick={() => setSelected([])}>Clear</Button>
+            <Menu trigger={<Button size="sm">With selected</Button>} items={[
+              { label: 'Add tags', onSelect: () => setDialog('tag') },
+              { label: 'Send an email', onSelect: () => setDialog('email') },
+              { label: 'Export as CSV', onSelect: () => exportCsv.mutate() },
+              { label: 'Delete', danger: true, onSelect: () => setDialog('delete') },
+            ]} />
           </div>
-        ))}
+        )}
       </div>
+      <Load query={query} empty={(d) => !d.data.length && (search
+        ? <Empty title={`No candidate matches "${search}"`} action={<Button look="secondary" onClick={() => setSearch('')}>Show everyone</Button>} />
+        : <Empty title="No candidates yet">People who apply are added by themselves. You can also add someone from a resume, or import a list.</Empty>)}>
+        {({ data, pagination }) => (
+          <>
+            <Table head={[...(can.write ? [{ label: 'Select', hide: true }] : []), 'Name', 'Location', 'Skills', 'Tags', 'Added']}>
+              {data.map((c) => (
+                <tr key={c.id}>
+                  {can.write && <td className="w-8"><input type="checkbox" aria-label={`Select ${fullName(c)}`} className="size-4 cursor-pointer accent-forest" checked={selected.includes(c.id)} onChange={(e) => setSelected(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} /></td>}
+                  <td><RowLink href={`/dashboard/candidates/${c.id}`} sub={c.email}>{fullName(c)}</RowLink></td>
+                  <td>{c.location}</td>
+                  <td className="min-w-48"><Tags values={c.skills} limit={4} /></td>
+                  <td><Tags values={c.tags} limit={3} /></td>
+                  <td className="whitespace-nowrap">{formatDay(c.createdAt)}</td>
+                </tr>
+              ))}
+            </Table>
+            <Pages page={pagination.page} total={pagination.totalPages} onChange={setPage} />
+          </>
+        )}
+      </Load>
+      <Dialog open={dialog === 'tag'} onClose={() => setDialog(undefined)} title={`Tag ${plural(selected.length, 'candidate')}`}>
+        <Form submit="Add tags" onSubmit={(v) => tag.mutateAsync(splitList(v.tags))}><Input label="Tags" name="tags" hint="Separate with commas" autoFocus /></Form>
+      </Dialog>
+      <Dialog open={dialog === 'email'} onClose={() => setDialog(undefined)} title={`Email ${plural(selected.length, 'candidate')}`}>
+        <Form submit="Send email" onSubmit={(v) => email.mutateAsync({ subject: v.subject, message: v.message })}>
+          <Input label="Subject" name="subject" /><Textarea label="Message" name="message" rows={8} hint="Everyone gets their own email. People who unsubscribed are skipped." />
+        </Form>
+      </Dialog>
+      <Dialog open={dialog === 'delete'} onClose={() => setDialog(undefined)} title={`Delete ${plural(selected.length, 'candidate')}?`}>
+        <p className="mb-6 text-slate">Their profile, resumes, applications, interviews and messages are removed for good.</p>
+        <Form submit="Delete for good" look="danger" onSubmit={() => remove.mutateAsync()}>{null}</Form>
+      </Dialog>
+    </>
+  );
+}
 
-      {/* Loading State */}
-      {loading && (
-        <div className="flex h-64 items-center justify-center">
-          <div className="flex flex-col items-center gap-3">
-            <Loader2 className="h-8 w-8 animate-spin text-primary" />
-            <p className="text-sm text-gray-500">Loading candidates...</p>
-          </div>
-        </div>
+function ByNeed() {
+  const [need, setNeed] = useParam('need');
+  const query = useQuery({ queryKey: ['need', need], queryFn: () => team.search.candidates(need), enabled: !!need });
+  return (
+    <>
+      <Form key={need} className="mb-7 max-w-2xl" submit="Find people" onSubmit={async (v) => setNeed(v.need)}>
+        <Textarea label="Who are you looking for?" name="need" rows={3} defaultValue={need} placeholder="Backend engineer with Node.js and PostgreSQL who has led a small team" />
+      </Form>
+      {need && (
+        <Load query={query} empty={(d) => !d.results.length && <Empty title="No one fits this description">Name skills or tools rather than qualities; those are what resumes mention.</Empty>}>
+          {({ results, mode, terms }) => (
+            <>
+              <p className="mb-3 text-slate">{mode === 'semantic' ? 'Ordered by how close each resume is to your description.' : `Ordered by how many of these words each profile mentions: ${terms.join(', ')}.`}</p>
+              <Table head={['Name', 'Location', 'Mentions', { label: 'Fit', right: true }]}>
+                {results.map(({ candidate: c, matched, score }) => (
+                  <tr key={c.id}><td><RowLink href={`/dashboard/candidates/${c.id}`} sub={c.email}>{fullName(c)}</RowLink></td><td>{c.location}</td><td><Tags values={matched.length ? matched : c.skills} limit={6} /></td><td className="tabular text-right font-semibold">{Math.round(score)}%</td></tr>
+                ))}
+              </Table>
+            </>
+          )}
+        </Load>
       )}
+    </>
+  );
+}
 
-      {/* Empty State */}
-      {!loading && candidates.length === 0 && (
-        <div className="flex h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-gray-300 bg-gray-50/50">
-          <Users className="h-12 w-12 text-gray-300 mb-4" />
-          <p className="text-lg font-medium text-gray-900">No candidates found</p>
-          <p className="text-sm text-gray-500 mb-4">Import candidates or wait for applications</p>
-          <Link
-            href="/dashboard/settings/integrations"
-            className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-white"
-          >
-            Import Candidates
-          </Link>
+function AddDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const router = useRouter();
+  const then = (c: { id: string }) => router.push(`/dashboard/candidates/${c.id}`);
+  const fromResume = useAction(async (file: File) => team.candidates.fromResume(await toUpload(file)), { done: 'Candidate added from the resume', quiet: true, then });
+  const create = useAction(team.candidates.create, { done: 'Candidate added', quiet: true, then });
+  return (
+    <Dialog open={open} onClose={onClose} title="Add a candidate">
+      <Form
+        submit="Read resume"
+        onSubmit={async (_, form) => {
+          const file = new FormData(form).get('resume') as File;
+          await fromResume.mutateAsync(file);
+        }}
+      >
+        <Input label="From a resume" name="resume" type="file" accept=".pdf,.docx,.txt" className="py-2" hint="PDF, Word or text, up to 10 MB. Name, contact details and skills are filled in for you." />
+      </Form>
+      <h3 className="mt-8 mb-4 border-t border-line pt-6 text-base">Or enter the details</h3>
+      <Form
+        submit="Add candidate"
+        onSubmit={(v) => create.mutateAsync({ firstName: v.firstName, lastName: v.lastName, email: v.email, phone: v.phone || undefined, location: v.location || undefined, skills: splitList(v.skills) })}
+      >
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Input label="First name" name="firstName" /><Input label="Last name" name="lastName" />
+          <Input label="Email" name="email" type="email" /><Input label="Phone" name="phone" type="tel" optional />
         </div>
+        <Input label="Location" name="location" optional /><Input label="Skills" name="skills" optional hint="Separate with commas" />
+      </Form>
+    </Dialog>
+  );
+}
+
+function ImportDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const run = useAction(team.candidates.importMany, { quiet: true });
+  return (
+    <Dialog open={open} onClose={() => { run.reset(); onClose(); }} title="Import candidates">
+      <Form
+        submit="Import"
+        onSubmit={async (_, form) => {
+          const text = await (new FormData(form).get('file') as File).text();
+          const rows = parseCsv(text).map((r) => ({
+            firstName: r.firstname || r.name?.split(' ')[0],
+            lastName: r.lastname || r.surname || r.name?.split(' ').slice(1).join(' ') || '',
+            email: r.email || r.emailaddress,
+            phone: r.phone || undefined,
+            location: r.location || r.city || undefined,
+            skills: splitList((r.skills || '').replace(/;/g, ',')),
+          }));
+          if (!rows.length) throw new Error('This file has no rows below its header.');
+          const bad = rows.findIndex((r) => !r.email || !r.firstName);
+          if (bad >= 0) throw new Error(`Row ${bad + 2} has no ${rows[bad].email ? 'first name' : 'email'}. The first row must name the columns.`);
+          await run.mutateAsync(rows);
+        }}
+      >
+        <Input label="CSV file" name="file" type="file" accept=".csv,text/csv" className="py-2" hint="Columns: firstName, lastName, email, phone, location, skills. Up to 1000 people; skills separated by semicolons." />
+      </Form>
+      {run.data && (
+        <Notice className="mt-5" tone={run.data.failed ? 'warning' : 'info'}>
+          {plural(run.data.imported, 'candidate')} added.{run.data.failed > 0 && ` ${run.data.failed} left out:`}
+          {run.data.failed > 0 && <ul className="mt-1 max-h-40 overflow-y-auto font-normal">{run.data.errors.map((e) => <li key={e}>{e}</li>)}</ul>}
+        </Notice>
       )}
-
-      {/* Candidates List */}
-      <div className="space-y-4">
-        {filteredCandidates.map((candidate, index) => {
-          const fullName = `${candidate.firstName} ${candidate.lastName}`;
-          const avatarUrl = `https://i.pravatar.cc/100?u=${candidate.id}`;
-          const score = candidate.matchScore || Math.min(95, 60 + (candidate.skills?.length || 0) * 5);
-          const status = candidate.status || 'Screening';
-
-          return (
-            <motion.div
-              key={candidate.id}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: index * 0.05 }}
-              className="group rounded-2xl bg-white border border-gray-100 p-5 shadow-sm hover:shadow-md hover:border-primary/20 transition-all cursor-pointer"
-            >
-              <div className="flex gap-4">
-                <div className="relative">
-                  <img
-                    src={avatarUrl}
-                    alt={fullName}
-                    className="h-14 w-14 rounded-xl object-cover"
-                  />
-                  {score >= 90 && (
-                    <div className="absolute -top-1 -right-1 h-5 w-5 rounded-full bg-primary flex items-center justify-center">
-                      <Star className="h-3 w-3 text-white fill-white" />
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <h3 className="font-semibold text-gray-900 group-hover:text-primary transition-colors">{fullName}</h3>
-                      <div className="flex items-center gap-3 mt-1 text-sm text-gray-500">
-                        <span className="flex items-center gap-1">
-                          <MapPin className="h-3 w-3" />
-                          {candidate.location || 'Remote'}
-                        </span>
-                        {score >= 80 && (
-                          <span className="font-semibold text-primary">{score}% Match</span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className={`px-3 py-1 rounded-lg text-xs font-semibold border ${statusColors[status] || statusColors['Screening']}`}>
-                        {status}
-                      </span>
-                      <button className="p-2 rounded-lg opacity-0 group-hover:opacity-100 hover:bg-gray-100 transition-all">
-                        <MoreHorizontal className="h-4 w-4 text-gray-400" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Skills */}
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {(candidate.skills || ['React', 'TypeScript', 'Node.js']).slice(0, 5).map((skill) => (
-                      <span key={skill} className="rounded-lg bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600">
-                        {skill}
-                      </span>
-                    ))}
-                  </div>
-
-                  {/* Actions */}
-                  <div className="mt-4 flex items-center justify-between border-t border-gray-100 pt-4">
-                    <div className="flex items-center gap-4">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); setSelectedCandidate({ ...candidate, fullName, avatarUrl }); }}
-                        className="flex items-center gap-2 text-sm font-medium text-primary hover:underline"
-                      >
-                        <FileText className="h-4 w-4" /> View Resume
-                      </button>
-                    </div>
-                    <div className="flex gap-2">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); openMessageModal(candidate, fullName); }}
-                        className="p-2 rounded-lg hover:bg-primary/10 transition-colors group/btn"
-                        title="Send Message"
-                      >
-                        <Mail className="h-4 w-4 text-gray-400 group-hover/btn:text-primary" />
-                      </button>
-                      <button className="p-2 rounded-lg hover:bg-gray-100 transition-colors">
-                        <Phone className="h-4 w-4 text-gray-400 hover:text-gray-600" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </motion.div>
-          );
-        })}
-      </div>
-
-      {/* Resume Modal */}
-      {selectedCandidate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl max-h-[85vh] flex flex-col"
-          >
-            <div className="flex justify-between items-start mb-4">
-              <div className="flex gap-4 items-center">
-                <img
-                  src={selectedCandidate.avatarUrl}
-                  alt={selectedCandidate.fullName}
-                  className="h-14 w-14 rounded-xl object-cover"
-                />
-                <div>
-                  <h2 className="text-xl font-bold text-gray-900">{selectedCandidate.fullName}</h2>
-                  <p className="text-gray-500">{selectedCandidate.location || 'Remote'}</p>
-                </div>
-              </div>
-              <button onClick={() => setSelectedCandidate(null)} className="p-2 hover:bg-gray-100 rounded-xl transition-colors">
-                <X className="h-5 w-5 text-gray-500" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto">
-              <div className="prose prose-sm max-w-none bg-gray-50 p-6 rounded-xl font-mono text-sm whitespace-pre-wrap border border-gray-100 text-gray-700">
-                {selectedCandidate.resumeText || MOCK_RESUME_TEXT.replace('ALICE SMITH', selectedCandidate.fullName.toUpperCase())}
-              </div>
-            </div>
-
-            <div className="mt-6 flex justify-end gap-3 pt-4 border-t border-gray-100">
-              <button onClick={() => setSelectedCandidate(null)} className="px-4 py-2.5 border border-gray-200 rounded-xl hover:bg-gray-50 font-medium text-gray-700 transition-colors">
-                Close
-              </button>
-              <button className="px-4 py-2.5 bg-primary text-white rounded-xl hover:bg-primary/90 font-semibold shadow-lg shadow-primary/25 transition-all">
-                Schedule Interview
-              </button>
-            </div>
-          </motion.div>
-        </div>
-      )}
-
-      {/* Message Compose Modal */}
-      {showMessageModal && messageCandidate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="w-full max-w-lg rounded-2xl bg-white shadow-2xl"
-          >
-            <div className="flex items-center justify-between p-4 border-b border-gray-100">
-              <div className="flex items-center gap-3">
-                <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center text-primary font-semibold">
-                  {messageCandidate.fullName?.charAt(0) || 'C'}
-                </div>
-                <div>
-                  <h3 className="font-semibold text-gray-900">Message {messageCandidate.fullName}</h3>
-                  <p className="text-sm text-gray-500">{messageCandidate.email}</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowMessageModal(false)}
-                className="p-2 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="p-4 space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Subject</label>
-                <input
-                  type="text"
-                  value={messageData.subject}
-                  onChange={(e) => setMessageData({ ...messageData, subject: e.target.value })}
-                  placeholder="e.g., Regarding your application for Software Engineer"
-                  className="w-full rounded-xl border border-gray-200 px-4 py-2.5 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Message</label>
-                <textarea
-                  value={messageData.content}
-                  onChange={(e) => setMessageData({ ...messageData, content: e.target.value })}
-                  placeholder="Write your message here..."
-                  rows={6}
-                  className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 resize-none"
-                />
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-3 p-4 border-t border-gray-100">
-              <button
-                onClick={() => setShowMessageModal(false)}
-                className="px-4 py-2.5 border border-gray-200 rounded-xl hover:bg-gray-50 font-medium text-gray-700 transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={sendMessage}
-                disabled={sendingMessage || !messageData.subject || !messageData.content}
-                className="flex items-center gap-2 px-4 py-2.5 bg-primary text-white rounded-xl hover:bg-primary/90 font-semibold shadow-lg shadow-primary/25 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {sendingMessage ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Sending...
-                  </>
-                ) : (
-                  <>
-                    <Send className="h-4 w-4" />
-                    Send Message
-                  </>
-                )}
-              </button>
-            </div>
-          </motion.div>
-        </div>
-      )}
-    </div>
+    </Dialog>
   );
 }

@@ -1,17 +1,11 @@
 import { Module } from '@nestjs/common';
-import { TypeOrmModule } from '@nestjs/typeorm';
-import { EmailCampaign, Candidate } from '../database/entities';
+import { ActivityFeedModule } from '../activity-feed/activity-feed.module';
 import { CampaignsController } from './campaigns.controller';
 import { CampaignsService } from './campaigns.service';
-import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
-  imports: [
-    TypeOrmModule.forFeature([EmailCampaign, Candidate]),
-    NotificationsModule,
-  ],
+  imports: [ActivityFeedModule],
   controllers: [CampaignsController],
   providers: [CampaignsService],
-  exports: [CampaignsService],
 })
 export class CampaignsModule {}

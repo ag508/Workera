@@ -9,6 +9,7 @@ export enum NotificationType {
   ALERT = 'alert',
   JOB = 'job',
   MESSAGE = 'message',
+  REQUISITION = 'requisition',
 }
 
 @Entity('notifications')

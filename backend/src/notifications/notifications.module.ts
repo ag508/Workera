@@ -1,18 +1,17 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { NotificationsService } from './notifications.service';
+import { RealtimeModule } from '../realtime/realtime.module';
 import { InAppNotificationsService } from './in-app-notifications.service';
 import { InAppNotificationsController } from './in-app-notifications.controller';
 import { Notification } from '../database/entities/notification.entity';
 
 @Module({
   imports: [
-    ConfigModule,
+    RealtimeModule,
     TypeOrmModule.forFeature([Notification]),
   ],
   controllers: [InAppNotificationsController],
-  providers: [NotificationsService, InAppNotificationsService],
-  exports: [NotificationsService, InAppNotificationsService],
+  providers: [InAppNotificationsService],
+  exports: [InAppNotificationsService],
 })
 export class NotificationsModule {}

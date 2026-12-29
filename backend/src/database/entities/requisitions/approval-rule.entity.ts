@@ -130,7 +130,7 @@ export class ApprovalRule {
   // METADATA
   // ============================================================================
 
-  @Column({ name: 'created_by', type: 'uuid' })
+  @Column({ name: 'created_by', type: 'uuid', nullable: true })
   createdBy: string;
 
   @Column({ name: 'updated_by', type: 'uuid', nullable: true })

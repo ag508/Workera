@@ -1,24 +1,21 @@
-import { Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, IsNull } from 'typeorm';
+import { Brackets, IsNull, Repository } from 'typeorm';
+import { AuthUser } from '../auth/decorators/current-user.decorator';
+import { CandidateUser } from '../database/entities/candidate-user.entity';
+import { Candidate } from '../database/entities/candidate.entity';
 import { Message } from '../database/entities/message.entity';
-import { NotificationsService } from '../notifications/notifications.service';
-import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
 import { NotificationType } from '../database/entities/notification.entity';
+import { Tenant } from '../database/entities/tenant.entity';
+import { User } from '../database/entities/user.entity';
 import { WorkeraEmailService } from '../email/workera-email.service';
+import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
 
-export interface CreateMessageDto {
-  tenantId: string;
-  senderName: string;
-  senderEmail: string;
-  senderAvatar?: string;
-  recipientEmail: string;
-  recipientName?: string;
+export interface NewMessage {
+  to: string;
   subject: string;
   content: string;
-  candidateId?: string;
   jobTitle?: string;
-  parentId?: string;
   sendEmailNotification?: boolean;
 }
 
@@ -31,252 +28,265 @@ export interface MessageFilters {
   offset?: number;
 }
 
+interface Person {
+  email: string;
+  name: string;
+  avatar?: string;
+  userId?: string;
+  candidateId?: string;
+}
+
+/**
+ * A thread is a first message plus its replies. Only its two participants can
+ * see it, and "unread" always means unread by the person asking.
+ */
 @Injectable()
 export class MessagesService {
   private readonly logger = new Logger(MessagesService.name);
 
   constructor(
-    @InjectRepository(Message)
-    private messageRepository: Repository<Message>,
-    private notificationsService: NotificationsService,
-    private inApp: InAppNotificationsService,
-    private emailService: WorkeraEmailService,
+    @InjectRepository(Message) private readonly messages: Repository<Message>,
+    private readonly bell: InAppNotificationsService,
+    private readonly email: WorkeraEmailService,
   ) {}
 
-  /**
-   * Send a new message
-   */
-  async sendMessage(dto: CreateMessageDto): Promise<Message> {
-    const preview = dto.content.substring(0, 150) + (dto.content.length > 150 ? '...' : '');
-
-    const message = this.messageRepository.create({
-      ...dto,
-      preview,
-      unread: true,
-    });
-
-    const savedMessage = await this.messageRepository.save(message);
-
-    // In-app notification for the recipient (visible in the bell + right panel)
-    try {
-      await this.inApp.create({
-        tenantId: dto.tenantId,
-        type: NotificationType.MESSAGE,
-        title: `Message from ${dto.senderName}`,
-        description: savedMessage.preview || dto.subject,
-        link: `/portal/inbox?messageId=${savedMessage.id}`,
-        metadata: {
-          messageId: savedMessage.id,
-          candidateId: dto.candidateId,
-          subject: dto.subject,
-        },
-      });
-    } catch (err) {
-      this.logger.warn(`In-app notification failed: ${(err as Error).message}`);
+  async sendMessage(from: AuthUser, dto: NewMessage): Promise<Message> {
+    const recipient = await this.findPerson(from.tenantId, dto.to);
+    if (!recipient) {
+      throw new BadRequestException('You can only message your candidates and teammates');
     }
-
-    // Send email notification if requested
-    if (dto.sendEmailNotification !== false) {
-      try {
-        await this.sendEmailNotification(savedMessage);
-        savedMessage.emailNotificationSent = true;
-        await this.messageRepository.save(savedMessage);
-      } catch (error) {
-        console.error('Failed to send email notification:', error);
-      }
-    }
-
-    return savedMessage;
+    const sender = await this.senderOf(from);
+    return this.deliver(from.tenantId, sender, recipient, dto);
   }
 
-  /**
-   * Reply to a message
-   */
-  async replyToMessage(
-    parentId: string,
-    dto: Omit<CreateMessageDto, 'parentId'>,
-  ): Promise<Message> {
-    const parentMessage = await this.messageRepository.findOne({
-      where: { id: parentId, tenantId: dto.tenantId },
-    });
-
-    if (!parentMessage) {
-      throw new NotFoundException('Parent message not found');
-    }
-
-    const reply = await this.sendMessage({
-      ...dto,
-      subject: `Re: ${parentMessage.subject}`,
-      parentId,
-    });
-
-    return reply;
+  async replyToMessage(id: string, from: AuthUser, content: string, sendEmailNotification?: boolean) {
+    const root = await this.thread(id, from.tenantId, from.email);
+    const mine = root.senderEmail === from.email;
+    const recipient: Person = (await this.findPerson(
+      from.tenantId,
+      mine ? root.recipientEmail : root.senderEmail,
+    )) || {
+      email: mine ? root.recipientEmail : root.senderEmail,
+      name: mine ? root.recipientName : root.senderName,
+    };
+    const sender = await this.senderOf(from);
+    return this.deliver(from.tenantId, sender, recipient, {
+      to: recipient.email,
+      subject: `Re: ${root.subject}`,
+      content,
+      jobTitle: root.jobTitle,
+      sendEmailNotification,
+    }, root);
   }
 
-  /**
-   * Get all messages for a user (as recipient)
-   */
-  async getMessages(
-    tenantId: string,
-    userEmail: string,
-    filters: MessageFilters = {},
-  ): Promise<{ messages: Message[]; total: number }> {
+  async getMessages(tenantId: string, email: string, filters: MessageFilters = {}) {
     const { unread, starred, archived = false, search, limit = 50, offset = 0 } = filters;
-
-    const query = this.messageRepository
+    const query = this.messages
       .createQueryBuilder('message')
-      .where('message.tenantId = :tenantId', { tenantId })
-      .andWhere('message.recipientEmail = :userEmail', { userEmail })
-      .andWhere('message.archived = :archived', { archived })
-      .andWhere('message.parentId IS NULL'); // Only top-level messages
+      .leftJoinAndSelect('message.replies', 'reply')
+      .where('message.tenantId = :tenantId and message.parentId IS NULL', { tenantId })
+      .andWhere('(message.recipientEmail = :email OR message.senderEmail = :email)', { email })
+      .andWhere('message.archived = :archived', { archived });
 
     if (unread !== undefined) {
-      query.andWhere('message.unread = :unread', { unread });
+      const mineUnread = `EXISTS (SELECT 1 FROM messages m WHERE (m.id = message.id OR m."parentId" = message.id) AND m."recipientEmail" = :email AND m.unread)`;
+      query.andWhere(unread ? mineUnread : `NOT ${mineUnread}`);
     }
-
-    if (starred !== undefined) {
-      query.andWhere('message.starred = :starred', { starred });
-    }
-
+    if (starred !== undefined) query.andWhere('message.starred = :starred', { starred });
     if (search) {
       query.andWhere(
-        '(message.subject ILIKE :search OR message.content ILIKE :search OR message.senderName ILIKE :search)',
+        new Brackets((where) =>
+          where
+            .where('message.subject ILIKE :search')
+            .orWhere('message.content ILIKE :search')
+            .orWhere('message.senderName ILIKE :search')
+            .orWhere('message.recipientName ILIKE :search'),
+        ),
         { search: `%${search}%` },
       );
     }
 
-    query
-      .leftJoinAndSelect('message.replies', 'replies')
-      .orderBy('message.createdAt', 'DESC')
+    // `updatedAt` on the first message moves with every reply.
+    const [messages, total] = await query
+      .orderBy('message.updatedAt', 'DESC')
+      .addOrderBy('reply.createdAt', 'ASC')
       .skip(offset)
-      .take(limit);
-
-    const [messages, total] = await query.getManyAndCount();
-
-    return { messages, total };
+      .take(limit)
+      .getManyAndCount();
+    return { messages: messages.map((m) => this.asSeenBy(m, email)), total };
   }
 
-  /**
-   * Get a single message with replies
-   */
-  async getMessageById(
-    id: string,
-    tenantId: string,
-  ): Promise<Message | null> {
-    const message = await this.messageRepository.findOne({
-      where: { id, tenantId },
-      relations: ['replies'],
-    });
+  async getThread(id: string, tenantId: string, email: string): Promise<Message> {
+    return this.asSeenBy(await this.thread(id, tenantId, email), email);
+  }
 
+  async markAsRead(id: string, tenantId: string, email: string): Promise<Message> {
+    const root = await this.thread(id, tenantId, email);
+    // A query, not save(): reading must not reorder the inbox.
+    await this.messages
+      .createQueryBuilder()
+      .update()
+      .set({ unread: false, updatedAt: () => '"updatedAt"' })
+      .where('(id = :id OR "parentId" = :id) AND "recipientEmail" = :email', { id: root.id, email })
+      .execute();
+    return this.getThread(root.id, tenantId, email);
+  }
+
+  async markAllAsRead(tenantId: string, email: string): Promise<number> {
+    const { affected } = await this.messages
+      .createQueryBuilder()
+      .update()
+      .set({ unread: false, updatedAt: () => '"updatedAt"' })
+      .where('"tenantId" = :tenantId AND "recipientEmail" = :email AND unread', { tenantId, email })
+      .execute();
+    return affected || 0;
+  }
+
+  getUnreadCount(tenantId: string, email: string): Promise<number> {
+    return this.messages.count({ where: { tenantId, recipientEmail: email, unread: true } });
+  }
+
+  toggleStar(id: string, tenantId: string, email: string): Promise<Message> {
+    return this.flag(id, tenantId, email, (root) => ({ starred: !root.starred }));
+  }
+
+  setArchived(id: string, tenantId: string, email: string, archived: boolean): Promise<Message> {
+    return this.flag(id, tenantId, email, () => ({ archived }));
+  }
+
+  async deleteMessage(id: string, tenantId: string, email: string): Promise<void> {
+    const root = await this.thread(id, tenantId, email);
+    await this.messages.manager.transaction(async (manager) => {
+      await manager.delete(Message, { parentId: root.id });
+      await manager.delete(Message, { id: root.id });
+    });
+  }
+
+  // ---- Helpers --------------------------------------------------------------------
+
+  private async deliver(
+    tenantId: string,
+    sender: Person,
+    recipient: Person,
+    dto: NewMessage,
+    root?: Message,
+  ): Promise<Message> {
+    const message = await this.messages.save(
+      this.messages.create({
+        tenantId,
+        senderName: sender.name,
+        senderEmail: sender.email,
+        senderAvatar: sender.avatar,
+        recipientEmail: recipient.email,
+        recipientName: recipient.name,
+        subject: dto.subject,
+        content: dto.content,
+        preview: dto.content.length > 150 ? `${dto.content.slice(0, 150)}...` : dto.content,
+        candidateId: recipient.candidateId || sender.candidateId,
+        jobTitle: dto.jobTitle,
+        parentId: root?.id,
+      }),
+    );
+    if (root) {
+      // A new reply brings the thread back to the top, and out of the archive.
+      await this.messages.update(root.id, { archived: false, updatedAt: new Date() });
+    }
+
+    try {
+      if (recipient.userId) {
+        await this.bell.create({
+          tenantId,
+          userId: recipient.userId,
+          type: NotificationType.MESSAGE,
+          title: `Message from ${sender.name}`,
+          description: message.preview,
+          link: `/dashboard/inbox?messageId=${root?.id || message.id}`,
+        });
+      }
+      if (dto.sendEmailNotification !== false) {
+        const tenant = await this.messages.manager.findOneBy(Tenant, { id: tenantId });
+        const base = process.env.FRONTEND_URL || 'http://localhost:3000';
+        const { success } = await this.email.sendNewMessageNotification(recipient.email, {
+          recipientName: recipient.name || 'there',
+          senderName: sender.name,
+          companyName: tenant?.name || 'Workera',
+          sentAt: `${new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' })} UTC`,
+          messagePreview: message.preview,
+          messageUrl: `${base}${recipient.userId ? '/dashboard/inbox' : '/portal/messages'}`,
+        });
+        if (success) {
+          message.emailNotificationSent = true;
+          await this.messages.update(message.id, { emailNotificationSent: true });
+        }
+      }
+    } catch (error) {
+      this.logger.error(`Message ${message.id} was saved but not announced: ${error.message}`);
+    }
     return message;
   }
 
-  /**
-   * Mark message as read
-   */
-  async markAsRead(id: string, tenantId: string): Promise<Message | null> {
-    const message = await this.messageRepository.findOne({
-      where: { id, tenantId },
-    });
-
-    if (!message) {
-      return null;
+  /** The thread that contains `id`, if this person takes part in it. */
+  private async thread(id: string, tenantId: string, email: string): Promise<Message> {
+    const found = await this.messages.findOneBy({ id, tenantId });
+    const root =
+      found &&
+      (await this.messages.findOne({
+        where: { id: found.parentId || found.id, tenantId, parentId: IsNull() },
+        relations: { replies: true },
+        order: { replies: { createdAt: 'ASC' } },
+      }));
+    if (!root || ![root.senderEmail, root.recipientEmail].includes(email)) {
+      throw new NotFoundException('Message not found');
     }
-
-    message.unread = false;
-    return this.messageRepository.save(message);
+    return root;
   }
 
-  /**
-   * Mark all messages as read
-   */
-  async markAllAsRead(tenantId: string, userEmail: string): Promise<number> {
-    const result = await this.messageRepository.update(
-      { tenantId, recipientEmail: userEmail, unread: true },
-      { unread: false },
-    );
-
-    return result.affected || 0;
+  private asSeenBy(root: Message, email: string): Message {
+    root.unread = [root, ...(root.replies || [])].some((m) => m.recipientEmail === email && m.unread);
+    return root;
   }
 
-  /**
-   * Toggle star on a message
-   */
-  async toggleStar(id: string, tenantId: string): Promise<Message | null> {
-    const message = await this.messageRepository.findOne({
-      where: { id, tenantId },
+  private async flag(
+    id: string,
+    tenantId: string,
+    email: string,
+    change: (root: Message) => Partial<Pick<Message, 'starred' | 'archived'>>,
+  ): Promise<Message> {
+    const root = await this.thread(id, tenantId, email);
+    const patch = change(root);
+    await this.messages.update(root.id, { ...patch, updatedAt: () => '"updatedAt"' });
+    return this.asSeenBy({ ...root, ...patch } as Message, email);
+  }
+
+  private async senderOf(from: AuthUser): Promise<Person> {
+    const entity = from.type === 'candidate' ? CandidateUser : User;
+    const account: any = await this.messages.manager.findOneByOrFail(entity as any, {
+      id: from.userId,
     });
-
-    if (!message) {
-      return null;
-    }
-
-    message.starred = !message.starred;
-    return this.messageRepository.save(message);
+    return {
+      email: account.email,
+      name: `${account.firstName || ''} ${account.lastName || ''}`.trim() || account.email,
+      avatar: account.avatar || account.profilePictureUrl,
+      userId: from.type === 'user' ? from.userId : undefined,
+    };
   }
 
-  /**
-   * Archive a message
-   */
-  async archiveMessage(id: string, tenantId: string): Promise<Message | null> {
-    const message = await this.messageRepository.findOne({
-      where: { id, tenantId },
-    });
+  private async findPerson(tenantId: string, address: string): Promise<Person | null> {
+    const email = address.trim().toLowerCase();
+    const find = <T>(entity: new () => T) =>
+      this.messages.manager
+        .createQueryBuilder(entity, 'person')
+        .where('LOWER(person.email) = :email and person.tenantId = :tenantId', { email, tenantId })
+        .getOne() as Promise<any>;
 
-    if (!message) {
-      return null;
-    }
-
-    message.archived = true;
-    return this.messageRepository.save(message);
-  }
-
-  /**
-   * Delete a message
-   */
-  async deleteMessage(id: string, tenantId: string): Promise<boolean> {
-    const result = await this.messageRepository.delete({ id, tenantId });
-    return (result.affected || 0) > 0;
-  }
-
-  /**
-   * Get unread count
-   */
-  async getUnreadCount(tenantId: string, userEmail: string): Promise<number> {
-    return this.messageRepository.count({
-      where: {
-        tenantId,
-        recipientEmail: userEmail,
-        unread: true,
-        archived: false,
-        parentId: IsNull(),
-      },
-    });
-  }
-
-  /**
-   * Send email notification for a message
-   */
-  private async sendEmailNotification(message: Message): Promise<void> {
-    try {
-      await this.emailService.sendNewMessageNotification(message.recipientEmail, {
-        recipientName: message.recipientName || 'there',
-        senderName: message.senderName,
-        companyName: 'Workera',
-        sentAt: new Date().toLocaleString('en-US', {
-          weekday: 'short',
-          year: 'numeric',
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
-        messagePreview: message.preview || message.content.substring(0, 150),
-        messageUrl: `${process.env.FRONTEND_URL || 'http://localhost:3000'}/portal/messages`,
-      });
-      this.logger.log(`Email notification sent to ${message.recipientEmail}`);
-    } catch (error) {
-      this.logger.warn(`Failed to send message notification email: ${error}`);
-    }
+    const user = await find(User);
+    const person = user || (await find(Candidate)) || (await find(CandidateUser));
+    if (!person) return null;
+    return {
+      email: person.email,
+      name: `${person.firstName || ''} ${person.lastName || ''}`.trim(),
+      userId: user?.id,
+      candidateId: person instanceof Candidate ? person.id : undefined,
+    };
   }
 }

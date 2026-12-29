@@ -1,3 +1,4 @@
+import { ApproverRole } from './requisitions/requisition.enums';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn } from 'typeorm';
 import { Tenant } from './tenant.entity';
 
@@ -33,7 +34,7 @@ export class User {
   @Column()
   email: string;
 
-  @Column({ nullable: true })
+  @Column({ nullable: true, select: false })
   password: string;
 
   @Column()
@@ -48,6 +49,10 @@ export class User {
     default: UserRole.RECRUITER
   })
   role: UserRole;
+
+  /** Approval duties for requisitions, on top of the access role. */
+  @Column({ type: 'simple-json', nullable: true })
+  approvalRoles: ApproverRole[];
 
   @Column({ nullable: true })
   avatar: string;

@@ -35,12 +35,17 @@ export interface SendEmailOptions {
   cc?: string | string[];
   bcc?: string | string[];
   replyTo?: string;
+  /** For bulk mail: adds the one-click unsubscribe headers. */
+  unsubscribeUrl?: string;
   attachments?: Array<{
     filename: string;
     content: Buffer | string;
     contentType?: string;
   }>;
 }
+
+const unsubscribeHeaders = ({ unsubscribeUrl }: SendEmailOptions): Record<string, string> =>
+  unsubscribeUrl ? { 'List-Unsubscribe': `<${unsubscribeUrl}>` } : {};
 
 export interface SendTemplateEmailOptions {
   to: string | string[];
@@ -177,8 +182,13 @@ export class WorkeraEmailService {
     const toAddresses = Array.isArray(options.to) ? options.to.join(', ') : options.to;
     const toArray = Array.isArray(options.to) ? options.to : [options.to];
 
-    this.logger.log(`📧 Email: "${options.subject}" to ${toAddresses}`);
+    // Subjects can hold one-time codes, which do not belong in a log.
+    this.logger.log(`Email "${options.subject.replace(/\d{4,}/g, '****')}" to ${toAddresses}`);
 
+    if (!this.isConfigured && process.env.NODE_ENV === 'production') {
+      this.logger.error('Email not sent: no provider is configured');
+      return { success: false, error: 'Email is not set up on this server' };
+    }
     if (!this.isConfigured) {
       this.logger.warn('Email not sent (no provider configured). Content:');
       this.logger.debug(`Subject: ${options.subject}`);
@@ -226,8 +236,7 @@ export class WorkeraEmailService {
           attachments,
           headers: {
             'X-Mailer': 'Workera/1.0',
-            'List-Unsubscribe': `<mailto:${sender.email}?subject=unsubscribe>`,
-            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+            ...unsubscribeHeaders(options),
           },
         });
         if (error) {
@@ -267,9 +276,7 @@ export class WorkeraEmailService {
         headers: {
           'X-Mailer': 'Workera/1.0',
           'Auto-Submitted': 'auto-generated',
-          // One-click unsubscribe (helps inbox placement). Safe for dev.
-          'List-Unsubscribe': `<mailto:${sender.email}?subject=unsubscribe>`,
-          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+          ...unsubscribeHeaders(options),
         },
       };
 
@@ -451,6 +458,27 @@ export class WorkeraEmailService {
   /**
    * Send OTP verification email
    */
+  /** False in development without credentials, where messages are only logged. */
+  isReady(): boolean {
+    return this.isConfigured;
+  }
+
+  /** A short notice to a teammate, for events without a designed template. */
+  async sendNotice(to: string, notice: { title: string; body: string; path: string; action: string }) {
+    const escape = (text: string) =>
+      text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    const url = `${process.env.FRONTEND_URL || 'http://localhost:3000'}${notice.path}`;
+    return this.sendEmail({
+      to,
+      subject: notice.title,
+      html:
+        `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:24px;color:#1f2933">` +
+        `<h2 style="font-size:18px">${escape(notice.title)}</h2><p>${escape(notice.body)}</p>` +
+        `<p><a href="${escape(url)}" style="background:#007040;color:#fff;padding:10px 18px;` +
+        `border-radius:6px;text-decoration:none">${escape(notice.action)}</a></p></div>`,
+    });
+  }
+
   async sendOTP(email: string, userName: string, otpCode: string, expiryMinutes: number = 10): Promise<{ success: boolean; error?: string }> {
     return this.sendTemplateEmail({
       to: email,

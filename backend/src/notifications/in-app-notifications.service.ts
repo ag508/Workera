@@ -1,10 +1,13 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, LessThan } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 import { Notification, NotificationType } from '../database/entities/notification.entity';
+import { User, UserRole } from '../database/entities/user.entity';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 
-export interface CreateNotificationDto {
+export interface CreateNotification {
   tenantId: string;
+  /** Leave out to tell the whole hiring team; each person then has their own copy to read. */
   userId?: string;
   type: NotificationType;
   title: string;
@@ -15,190 +18,103 @@ export interface CreateNotificationDto {
 
 @Injectable()
 export class InAppNotificationsService {
-  private readonly logger = new Logger(InAppNotificationsService.name);
-
   constructor(
     @InjectRepository(Notification)
-    private notificationRepository: Repository<Notification>,
+    private readonly notifications: Repository<Notification>,
+    private readonly realtime: RealtimeGateway,
   ) {}
 
-  /**
-   * Create a new notification
-   */
-  async create(dto: CreateNotificationDto): Promise<Notification> {
-    const notification = this.notificationRepository.create(dto);
-    const saved = await this.notificationRepository.save(notification);
-    this.logger.log(`Created notification: ${saved.id} - ${saved.title}`);
-    return saved;
+  async create({ userId, ...fields }: CreateNotification): Promise<void> {
+    const { tenantId } = fields;
+    const recipients = userId
+      ? [userId]
+      : (
+          await this.notifications.manager.find(User, {
+            select: { id: true },
+            where: { tenantId, isActive: true, role: Not(UserRole.VIEWER) },
+          })
+        ).map((user) => user.id);
+    const saved = await this.notifications.save(
+      recipients.map((id) => this.notifications.create({ ...fields, userId: id })),
+    );
+    for (const notification of saved) {
+      this.realtime.sendToUser(notification.userId, {
+        type: 'notification',
+        data: notification,
+        tenantId,
+        timestamp: new Date(),
+      });
+    }
   }
 
-  /**
-   * Get all notifications for a tenant/user
-   */
-  async getNotifications(
-    tenantId: string,
-    userId?: string,
-    options?: {
-      unreadOnly?: boolean;
-      limit?: number;
-      offset?: number;
-    },
-  ): Promise<{ notifications: Notification[]; total: number; unreadCount: number }> {
-    const queryBuilder = this.notificationRepository
-      .createQueryBuilder('notification')
-      .where('notification.tenantId = :tenantId', { tenantId });
-
-    if (userId) {
-      queryBuilder.andWhere('(notification.userId = :userId OR notification.userId IS NULL)', { userId });
-    }
-
-    if (options?.unreadOnly) {
-      queryBuilder.andWhere('notification.isRead = :isRead', { isRead: false });
-    }
-
-    queryBuilder.orderBy('notification.createdAt', 'DESC');
-
-    const total = await queryBuilder.getCount();
-
-    // Get unread count
-    const unreadCount = await this.notificationRepository.count({
-      where: userId
-        ? [
-            { tenantId, userId, isRead: false },
-            { tenantId, userId: undefined, isRead: false },
-          ]
-        : { tenantId, isRead: false },
-    });
-
-    if (options?.limit) {
-      queryBuilder.take(options.limit);
-    }
-    if (options?.offset) {
-      queryBuilder.skip(options.offset);
-    }
-
-    const notifications = await queryBuilder.getMany();
-
+  async list(userId: string, options: { unreadOnly?: boolean; limit?: number; offset?: number }) {
+    const [[notifications, total], unreadCount] = await Promise.all([
+      this.notifications.findAndCount({
+        where: options.unreadOnly ? { userId, isRead: false } : { userId },
+        order: { createdAt: 'DESC' },
+        take: options.limit ?? 50,
+        skip: options.offset ?? 0,
+      }),
+      this.notifications.countBy({ userId, isRead: false }),
+    ]);
     return { notifications, total, unreadCount };
   }
 
-  /**
-   * Mark a notification as read
-   */
-  async markAsRead(id: string, tenantId: string): Promise<Notification | null> {
-    const notification = await this.notificationRepository.findOne({
-      where: { id, tenantId },
-    });
-
-    if (!notification) return null;
-
-    notification.isRead = true;
-    return this.notificationRepository.save(notification);
+  async markAsRead(id: string, userId: string): Promise<void> {
+    const { affected } = await this.notifications.update({ id, userId }, { isRead: true });
+    if (!affected) throw new NotFoundException('Notification not found');
   }
 
-  /**
-   * Mark all notifications as read
-   */
-  async markAllAsRead(tenantId: string, userId?: string): Promise<number> {
-    const result = await this.notificationRepository
-      .createQueryBuilder()
-      .update(Notification)
-      .set({ isRead: true })
-      .where('tenantId = :tenantId', { tenantId })
-      .andWhere('isRead = :isRead', { isRead: false })
-      .andWhere(userId ? '(userId = :userId OR userId IS NULL)' : '1=1', { userId })
-      .execute();
-
-    return result.affected || 0;
+  async markAllAsRead(userId: string): Promise<number> {
+    return (await this.notifications.update({ userId, isRead: false }, { isRead: true })).affected || 0;
   }
 
-  /**
-   * Delete a notification
-   */
-  async delete(id: string, tenantId: string): Promise<boolean> {
-    const result = await this.notificationRepository.delete({ id, tenantId });
-    return (result.affected || 0) > 0;
+  async delete(id: string, userId: string): Promise<void> {
+    const { affected } = await this.notifications.delete({ id, userId });
+    if (!affected) throw new NotFoundException('Notification not found');
   }
 
-  /**
-   * Delete old notifications (cleanup job)
-   */
-  async deleteOldNotifications(tenantId: string, daysOld: number = 30): Promise<number> {
-    const cutoffDate = new Date();
-    cutoffDate.setDate(cutoffDate.getDate() - daysOld);
+  async deleteRead(userId: string): Promise<number> {
+    return (await this.notifications.delete({ userId, isRead: true })).affected || 0;
+  }
 
-    const result = await this.notificationRepository.delete({
+  // ---- Common events ------------------------------------------------------------
+
+  notifyNewApplication(tenantId: string, name: string, jobTitle: string, applicationId: string) {
+    return this.notifyApplicationEvent(
       tenantId,
-      createdAt: LessThan(cutoffDate),
-      isRead: true,
-    });
-
-    return result.affected || 0;
+      'New application',
+      `${name} applied for ${jobTitle}.`,
+      applicationId,
+    );
   }
 
-  /**
-   * Create system notifications for common events
-   */
-  async notifyNewApplication(
-    tenantId: string,
-    candidateName: string,
-    jobTitle: string,
-    applicationId: string,
-  ): Promise<Notification> {
+  notifyApplicationEvent(tenantId: string, title: string, description: string, applicationId: string) {
     return this.create({
       tenantId,
       type: NotificationType.APPLICATION,
-      title: 'New Application Received',
-      description: `${candidateName} applied for ${jobTitle} position.`,
+      title,
+      description,
       link: `/dashboard/applications/${applicationId}`,
-      metadata: { candidateName, jobTitle, applicationId },
+      metadata: { applicationId },
     });
   }
 
-  async notifyInterviewScheduled(
+  notifyInterviewScheduled(
     tenantId: string,
     candidateName: string,
     jobTitle: string,
-    interviewDate: Date,
+    scheduledAt: Date,
     interviewId: string,
-  ): Promise<Notification> {
+  ) {
     return this.create({
       tenantId,
       type: NotificationType.INTERVIEW,
-      title: 'Interview Scheduled',
-      description: `Interview with ${candidateName} for ${jobTitle} scheduled for ${interviewDate.toLocaleString()}.`,
-      link: `/dashboard/interviews`,
-      metadata: { candidateName, jobTitle, interviewDate, interviewId },
-    });
-  }
-
-  async notifyInterviewReminder(
-    tenantId: string,
-    candidateName: string,
-    jobTitle: string,
-    minutesUntil: number,
-  ): Promise<Notification> {
-    return this.create({
-      tenantId,
-      type: NotificationType.INTERVIEW,
-      title: 'Interview Reminder',
-      description: `Interview with ${candidateName} for ${jobTitle} starts in ${minutesUntil} minutes.`,
-      link: `/dashboard/interviews`,
-      metadata: { candidateName, jobTitle, minutesUntil },
-    });
-  }
-
-  async notifyResumesParsed(
-    tenantId: string,
-    count: number,
-  ): Promise<Notification> {
-    return this.create({
-      tenantId,
-      type: NotificationType.RESUME,
-      title: 'Resume Analysis Complete',
-      description: `AI has finished parsing ${count} new resume${count > 1 ? 's' : ''}.`,
-      link: `/dashboard/candidates`,
-      metadata: { count },
+      title: 'Interview scheduled',
+      // The time is in the metadata: only the reader's browser knows their timezone.
+      description: `Interview with ${candidateName} for ${jobTitle}.`,
+      link: '/dashboard/interviews',
+      metadata: { interviewId, scheduledAt },
     });
   }
 }

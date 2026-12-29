@@ -1,376 +1,243 @@
-import { Injectable, Logger, NotFoundException, InternalServerErrorException } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { Candidate, Resume, Application } from '../database/entities';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { DataSource, EntityManager, In, LessThan } from 'typeorm';
+import {
+  ActivityFeed,
+  Application,
+  CampaignRecipient,
+  Candidate,
+  CandidateUser,
+  FormSubmission,
+  Interview,
+  Message,
+  Notification,
+  Otp,
+  Resume,
+  StoredFile,
+} from '../database/entities';
+import { MeetingsService } from '../integrations/meetings.service';
 
-export interface GDPRDataExport {
-  candidate: {
-    id: string;
-    email: string;
-    firstName: string;
-    lastName: string;
-    phone: string;
-    location: string;
-    skills: string[];
-    createdAt: Date;
-    updatedAt: Date;
-  };
-  resumes: Array<{
-    id: string;
-    uploadedAt: Date;
-    rawText: string;
-    summary: string;
-    experience: any[];
-    education: any[];
-    skills: string[];
-    certifications: string[];
-  }>;
-  applications: Array<{
-    id: string;
-    jobId: string;
-    jobTitle: string;
-    company: string;
-    status: string;
-    matchScore: number;
-    aiAnalysis: any;
-    notes: string;
-    appliedAt: Date;
-    updatedAt: Date;
-  }>;
-  metadata: {
-    exportDate: Date;
-    dataRetentionPolicy: string;
-    privacyPolicy: string;
-  };
-}
+const yearsAgo = (years: number) => {
+  const date = new Date();
+  date.setFullYear(date.getFullYear() - years);
+  return date;
+};
 
-export interface GDPRDeletionReport {
-  candidateId: string;
-  email: string;
-  deletedAt: Date;
-  itemsDeleted: {
-    candidate: boolean;
-    resumes: number;
-    applications: number;
-  };
-  anonymizedData: {
-    applications: number; // Applications anonymized instead of deleted (for compliance)
-  };
-}
-
+/** The one place that knows every table holding data about a candidate. */
 @Injectable()
 export class GDPRService {
-  private readonly logger = new Logger(GDPRService.name);
-
   constructor(
-    @InjectRepository(Candidate)
-    private candidateRepository: Repository<Candidate>,
-    @InjectRepository(Resume)
-    private resumeRepository: Repository<Resume>,
-    @InjectRepository(Application)
-    private applicationRepository: Repository<Application>,
-  ) { }
+    private readonly dataSource: DataSource,
+    private readonly meetings: MeetingsService,
+  ) {}
 
-  /**
-   * Export all personal data for a candidate (GDPR Article 15 - Right of Access)
-   */
-  async exportCandidateData(
-    candidateId: string,
-    tenantId: string
-  ): Promise<GDPRDataExport> {
-    this.logger.log(`Exporting data for candidate ${candidateId} in tenant ${tenantId}`);
+  // ---- Access (GDPR article 15) ---------------------------------------------------
 
-    // Get candidate with all relations
-    const candidate = await this.candidateRepository.findOne({
-      where: { id: candidateId, tenantId },
-      relations: ['resumes', 'applications', 'applications.job'],
-    });
-
-    if (!candidate) {
-      throw new NotFoundException('Candidate not found or access denied');
-    }
-
-    const exportData: GDPRDataExport = {
-      candidate: {
-        id: candidate.id,
-        email: candidate.email,
-        firstName: candidate.firstName,
-        lastName: candidate.lastName,
-        phone: candidate.phone || '',
-        location: candidate.location || '',
-        skills: candidate.skills || [],
-        createdAt: candidate.createdAt,
-        updatedAt: candidate.updatedAt,
-      },
-      resumes: candidate.resumes?.map(resume => ({
-        id: resume.id,
-        uploadedAt: resume.createdAt,
-        rawText: resume.rawText,
-        summary: resume.summary,
-        experience: resume.experience,
-        education: resume.education,
-        skills: resume.skills,
-        certifications: resume.certifications,
-      })) || [],
-      applications: candidate.applications?.map(app => ({
-        id: app.id,
-        jobId: app.jobId,
-        jobTitle: app.job?.title || 'N/A',
-        company: app.job?.company || 'N/A',
-        status: app.status,
-        matchScore: app.matchScore,
-        aiAnalysis: app.aiAnalysis,
-        notes: app.notes,
-        appliedAt: app.createdAt,
-        updatedAt: app.updatedAt,
-      })) || [],
-      metadata: {
-        exportDate: new Date(),
-        dataRetentionPolicy: 'Data is retained for 2 years after last activity',
-        privacyPolicy: 'https://workera.com/privacy',
-      },
-    };
-
-    this.logger.log(`Successfully exported data for candidate ${candidateId}`);
-    return exportData;
+  async exportCandidate(id: string, tenantId: string) {
+    const { email } = await this.require(id, tenantId);
+    return this.exportByEmail(email, tenantId);
   }
 
-  /**
-   * Delete all personal data for a candidate (GDPR Article 17 - Right to Erasure / Right to be Forgotten)
-   */
-  async deleteCandidateData(
-    candidateId: string,
-    tenantId: string,
-    options: {
-      hardDelete?: boolean; // If false, will anonymize instead
-      keepApplicationHistory?: boolean; // If true, anonymizes applications instead of deleting
-    } = {}
-  ): Promise<GDPRDeletionReport> {
-    this.logger.warn(`Deleting/anonymizing data for candidate ${candidateId} in tenant ${tenantId}`);
-
-    const candidate = await this.candidateRepository.findOne({
-      where: { id: candidateId, tenantId },
-      relations: ['resumes', 'applications'],
-    });
-
-    if (!candidate) {
-      throw new NotFoundException('Candidate not found or access denied');
-    }
-
-    const report: GDPRDeletionReport = {
-      candidateId: candidate.id,
-      email: candidate.email,
-      deletedAt: new Date(),
-      itemsDeleted: {
-        candidate: false,
-        resumes: 0,
-        applications: 0,
-      },
-      anonymizedData: {
-        applications: 0,
-      },
+  async exportAccount(candidateUserId: string) {
+    const account = await this.account(candidateUserId);
+    const data = await this.exportByEmail(account.email, account.tenantId);
+    // Recruiters' private notes and scores are theirs; the rest belongs to the person.
+    return {
+      ...data,
+      applications: data.applications.map(({ notes: _n, matchScore: _m, aiAnalysis: _a, ...a }) => a),
     };
-
-    try {
-      // Delete all resumes
-      if (candidate.resumes && candidate.resumes.length > 0) {
-        await this.resumeRepository.delete({ candidateId });
-        report.itemsDeleted.resumes = candidate.resumes.length;
-        this.logger.log(`Deleted ${candidate.resumes.length} resumes for candidate ${candidateId}`);
-      }
-
-      // Handle applications
-      if (candidate.applications && candidate.applications.length > 0) {
-        if (options.keepApplicationHistory) {
-          // Anonymize applications instead of deleting (for compliance/audit trail)
-          for (const app of candidate.applications) {
-            app.notes = '[REDACTED - GDPR Deletion Request]';
-            app.aiAnalysis = null;
-            await this.applicationRepository.save(app);
-          }
-          report.anonymizedData.applications = candidate.applications.length;
-          this.logger.log(`Anonymized ${candidate.applications.length} applications for candidate ${candidateId}`);
-        } else {
-          // Hard delete applications
-          await this.applicationRepository.delete({ candidateId });
-          report.itemsDeleted.applications = candidate.applications.length;
-          this.logger.log(`Deleted ${candidate.applications.length} applications for candidate ${candidateId}`);
-        }
-      }
-
-      // Delete or anonymize candidate
-      if (options.hardDelete) {
-        await this.candidateRepository.delete(candidateId);
-        report.itemsDeleted.candidate = true;
-        this.logger.log(`Hard deleted candidate ${candidateId}`);
-      } else {
-        // Anonymize candidate (soft delete)
-        candidate.email = `deleted-${candidateId}@anonymized.local`;
-        candidate.firstName = 'DELETED';
-        candidate.lastName = 'USER';
-        candidate.phone = null;
-        candidate.location = null;
-        candidate.skills = [];
-        await this.candidateRepository.save(candidate);
-        this.logger.log(`Anonymized candidate ${candidateId}`);
-      }
-
-      this.logger.log(`GDPR deletion completed for candidate ${candidateId}`);
-      return report;
-
-    } catch (error) {
-      this.logger.error(`Error during GDPR deletion for candidate ${candidateId}:`, error);
-      throw new InternalServerErrorException(`Failed to delete candidate data: ${error.message}`);
-    }
   }
 
-  /**
-   * Get data retention report for a tenant
-   */
-  async getDataRetentionReport(tenantId: string): Promise<{
-    totalCandidates: number;
-    candidatesOlderThan2Years: number;
-    candidatesOlderThan5Years: number;
-    totalResumes: number;
-    totalApplications: number;
-    recommendations: string[];
-  }> {
-    const twoYearsAgo = new Date();
-    twoYearsAgo.setFullYear(twoYearsAgo.getFullYear() - 2);
-
-    const fiveYearsAgo = new Date();
-    fiveYearsAgo.setFullYear(fiveYearsAgo.getFullYear() - 5);
-
-    const [
-      totalCandidates,
-      candidatesOlderThan2Years,
-      candidatesOlderThan5Years,
-      totalResumes,
-      totalApplications,
-    ] = await Promise.all([
-      this.candidateRepository.count({ where: { tenantId } }),
-      this.candidateRepository.count({
-        where: { tenantId },
+  private async exportByEmail(email: string, tenantId: string) {
+    const { manager } = this.dataSource;
+    const candidate = await this.findCandidate(manager, email, tenantId);
+    const account = await this.findAccount(manager, email, tenantId);
+    const applications = candidate
+      ? await manager.find(Application, { where: { candidateId: candidate.id }, relations: { job: true } })
+      : [];
+    const applicationIds = applications.map((a) => a.id);
+    const [resumes, interviews, submissions, messages] = await Promise.all([
+      candidate ? manager.findBy(Resume, { candidateId: candidate.id }) : [],
+      manager.find(Interview, {
+        where: { applicationId: In(applicationIds) },
+        loadEagerRelations: false,
       }),
-      this.candidateRepository.count({
-        where: { tenantId },
-      }),
-      this.resumeRepository
-        .createQueryBuilder('resume')
-        .leftJoin('resume.candidate', 'candidate')
-        .where('candidate.tenantId = :tenantId', { tenantId })
-        .getCount(),
-      this.applicationRepository
-        .createQueryBuilder('application')
-        .leftJoin('application.job', 'job')
-        .where('job.tenantId = :tenantId', { tenantId })
-        .getCount(),
+      manager.findBy(FormSubmission, [
+        { applicationId: In(applicationIds) },
+        ...(account ? [{ candidateUserId: account.id }] : []),
+      ]),
+      this.messages(manager, email, tenantId),
     ]);
-
-    // Get actual counts for older candidates
-    const oldCandidates2Years = await this.candidateRepository
-      .createQueryBuilder('candidate')
-      .where('candidate.tenantId = :tenantId', { tenantId })
-      .andWhere('candidate.updatedAt < :date', { date: twoYearsAgo })
-      .getCount();
-
-    const oldCandidates5Years = await this.candidateRepository
-      .createQueryBuilder('candidate')
-      .where('candidate.tenantId = :tenantId', { tenantId })
-      .andWhere('candidate.updatedAt < :date', { date: fiveYearsAgo })
-      .getCount();
-
-    const recommendations: string[] = [];
-
-    if (oldCandidates2Years > 0) {
-      recommendations.push(
-        `${oldCandidates2Years} candidates have not been updated in 2+ years. Consider archiving or requesting consent renewal.`
-      );
-    }
-
-    if (oldCandidates5Years > 0) {
-      recommendations.push(
-        `${oldCandidates5Years} candidates have not been updated in 5+ years. Consider deletion per GDPR guidelines.`
-      );
-    }
-
-    if (totalCandidates > 10000) {
-      recommendations.push(
-        'Large candidate database detected. Implement automated data retention policies.'
-      );
-    }
-
     return {
-      totalCandidates,
-      candidatesOlderThan2Years: oldCandidates2Years,
-      candidatesOlderThan5Years: oldCandidates5Years,
-      totalResumes,
-      totalApplications,
-      recommendations,
+      exportedAt: new Date(),
+      candidate: candidate || null,
+      account: account || null,
+      resumes,
+      applications: applications.map(({ job, ...application }) => ({
+        ...application,
+        jobTitle: job.title,
+      })),
+      answers: submissions.map(({ id, data, coverLetter, createdAt }) => ({
+        id,
+        data,
+        coverLetter,
+        createdAt,
+      })),
+      interviews: interviews.map(({ id, scheduledAt, status, location, meetingLink }) => ({
+        id,
+        scheduledAt,
+        status,
+        location,
+        meetingLink,
+      })),
+      messages: messages.map(({ senderEmail, recipientEmail, subject, content, createdAt }) => ({
+        from: senderEmail,
+        to: recipientEmail,
+        subject,
+        content,
+        createdAt,
+      })),
     };
   }
 
-  /**
-   * Find candidates by email for data portability
-   */
-  async findCandidateByEmail(
+  // ---- Erasure (GDPR article 17) -----------------------------------------------------
+
+  /** Removes the person: profile, history, files, messages and portal account. */
+  async eraseCandidate(id: string, tenantId: string): Promise<void> {
+    const { email } = await this.require(id, tenantId);
+    await this.run(email, tenantId, true);
+  }
+
+  async eraseAccount(candidateUserId: string): Promise<void> {
+    const { email, tenantId } = await this.account(candidateUserId);
+    await this.run(email, tenantId, true);
+  }
+
+  /** Recruiters tidying up their list: the person keeps their own portal account. */
+  async removeFromCompany(candidate: Candidate): Promise<void> {
+    await this.run(candidate.email, candidate.tenantId, false);
+  }
+
+  private async run(email: string, tenantId: string, withAccount: boolean) {
+    const interviews = await this.dataSource.transaction((manager) =>
+      this.erase(manager, email, tenantId, withAccount),
+    );
+    // Calendar entries outside Workera name the person as well.
+    for (const interview of interviews) await this.meetings.cancel(interview);
+  }
+
+  private async erase(manager: EntityManager, email: string, tenantId: string, withAccount: boolean) {
+    let interviews: Interview[] = [];
+    const candidate = await this.findCandidate(manager, email, tenantId);
+    const account = withAccount && (await this.findAccount(manager, email, tenantId));
+
+    if (candidate) {
+      const candidateId = candidate.id;
+      const applicationIds = (await manager.findBy(Application, { candidateId })).map((a) => a.id);
+      interviews = await manager.find(Interview, {
+        where: { applicationId: In(applicationIds) },
+        loadEagerRelations: false,
+      });
+      const interviewIds = interviews.map((i) => i.id);
+      // Feed entries and notifications quote the person's name.
+      const mentioned = [candidateId, ...applicationIds, ...interviewIds];
+      await manager.delete(ActivityFeed, { tenantId, entityId: In(mentioned) });
+      await manager
+        .createQueryBuilder()
+        .delete()
+        .from(Notification)
+        .where('"tenantId" = :tenantId', { tenantId })
+        .andWhere(`COALESCE(link, '') || COALESCE(metadata, '') ~ :ids`, { ids: mentioned.join('|') })
+        .execute();
+      await manager.delete(Interview, { id: In(interviewIds) });
+      await manager.delete(FormSubmission, { applicationId: In(applicationIds) });
+      await manager.delete(Application, { candidateId });
+      const files = (await manager.findBy(Resume, { candidateId }))
+        .map((r) => r.fileUrl?.match(/^\/files\/([\w-]+)$/)?.[1])
+        .filter(Boolean);
+      await manager.delete(StoredFile, { id: In(files), tenantId });
+      await manager.delete(Resume, { candidateId });
+      await manager.delete(CampaignRecipient, { candidateId });
+      await manager.delete(Candidate, { id: candidateId });
+    }
+
+    const messageIds = (await this.messages(manager, email, tenantId)).map((m) => m.id);
+    await manager
+      .createQueryBuilder()
+      .delete()
+      .from(Notification)
+      .where('"tenantId" = :tenantId', { tenantId })
+      .andWhere(`link ~ :ids`, { ids: messageIds.join('|') || 'no-messages' })
+      .execute();
+    await manager.delete(Message, { parentId: In(messageIds) });
+    await manager.delete(Message, { id: In(messageIds) });
+
+    if (account) {
+      await manager.delete(FormSubmission, { candidateUserId: account.id });
+      await manager.delete(StoredFile, { candidateUserId: account.id });
+      await manager.delete(CandidateUser, { id: account.id });
+      await manager.createQueryBuilder().delete().from(Otp).where('LOWER(email) = LOWER(:email)', { email }).execute();
+    }
+    return interviews;
+  }
+
+  // ---- Retention -------------------------------------------------------------------------
+
+  async retentionReport(tenantId: string) {
+    const { manager } = this.dataSource;
+    const olderThan = (years: number) => ({ tenantId, updatedAt: LessThan(yearsAgo(years)) });
+    const [totalCandidates, olderThan2Years, olderThan5Years, candidates] = await Promise.all([
+      manager.countBy(Candidate, { tenantId }),
+      manager.countBy(Candidate, olderThan(2)),
+      manager.countBy(Candidate, olderThan(5)),
+      manager.find(Candidate, {
+        select: { id: true, firstName: true, lastName: true, email: true, updatedAt: true },
+        where: olderThan(2),
+        order: { updatedAt: 'ASC' },
+        take: 100,
+      }),
+    ]);
+    return { totalCandidates, olderThan2Years, olderThan5Years, candidates };
+  }
+
+  // ---- Lookups --------------------------------------------------------------------------------
+
+  private async require(id: string, tenantId: string): Promise<Candidate> {
+    const candidate = await this.dataSource.manager.findOneBy(Candidate, { id, tenantId });
+    if (!candidate) throw new NotFoundException('Candidate not found');
+    return candidate;
+  }
+
+  private account(id: string): Promise<CandidateUser> {
+    return this.dataSource.manager.findOneByOrFail(CandidateUser, { id });
+  }
+
+  private findCandidate(manager: EntityManager, email: string, tenantId: string) {
+    return this.byEmail(manager, Candidate, email, tenantId);
+  }
+
+  private findAccount(manager: EntityManager, email: string, tenantId: string) {
+    return this.byEmail(manager, CandidateUser, email, tenantId);
+  }
+
+  private byEmail<T extends Candidate | CandidateUser>(
+    manager: EntityManager,
+    entity: new () => T,
     email: string,
-    tenantId: string
-  ): Promise<Candidate | null> {
-    return await this.candidateRepository.findOne({
-      where: { email, tenantId },
-    });
+    tenantId: string,
+  ): Promise<T | null> {
+    return manager
+      .createQueryBuilder(entity, 'person')
+      .where('LOWER(person.email) = LOWER(:email)', { email })
+      .andWhere('person.tenantId = :tenantId', { tenantId })
+      .getOne();
   }
 
-  /**
-   * Verify candidate consent based on registration and application history
-   * Consent is considered valid if:
-   * 1. Candidate exists and was created (implied consent at registration)
-   * 2. Candidate has submitted applications (active consent through action)
-   *
-   * For full GDPR compliance, implement a dedicated consent management system
-   * that tracks explicit consent with timestamps and consent versions.
-   */
-  async verifyConsent(candidateId: string, tenantId: string): Promise<{
-    hasConsent: boolean;
-    consentDate?: Date;
-    consentType?: 'explicit' | 'implicit' | 'none';
-    consentSource?: string;
-  }> {
-    const candidate = await this.candidateRepository.findOne({
-      where: { id: candidateId, tenantId },
-    });
-
-    if (!candidate) {
-      return {
-        hasConsent: false,
-        consentType: 'none',
-        consentSource: 'candidate_not_found'
-      };
-    }
-
-    // Check if candidate has any applications (active consent through action)
-    const applicationCount = await this.applicationRepository.count({
-      where: { candidateId },
-    });
-
-    if (applicationCount > 0) {
-      // Active consent - candidate has taken action to apply
-      return {
-        hasConsent: true,
-        consentDate: candidate.createdAt,
-        consentType: 'explicit',
-        consentSource: 'application_submission',
-      };
-    }
-
-    // Registration implies initial consent to process data
-    // Note: For stricter GDPR compliance, require explicit checkbox consent at registration
-    return {
-      hasConsent: true,
-      consentDate: candidate.createdAt,
-      consentType: 'implicit',
-      consentSource: 'registration',
-    };
+  private messages(manager: EntityManager, email: string, tenantId: string): Promise<Message[]> {
+    return manager
+      .createQueryBuilder(Message, 'message')
+      .where('message.tenantId = :tenantId', { tenantId })
+      .andWhere('LOWER(:email) IN (LOWER(message.senderEmail), LOWER(message.recipientEmail))', { email })
+      .orderBy('message.createdAt', 'ASC')
+      .getMany();
   }
 }
