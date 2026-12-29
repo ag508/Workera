@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { ManyResumes } from '@/components/domain/many-resumes';
 import { Button } from '@/components/ui/button';
 import { Empty, Load, PageHeader, Pages, RowLink, Table, Tabs, Tags } from '@/components/ui/display';
 import { Form, Input, Notice, SearchBox, Textarea } from '@/components/ui/form';
@@ -20,15 +21,17 @@ export default function CandidatesPage() {
   const can = useCan();
   const [adding, setAdding] = useParam('add');
   const [importing, setImporting] = useState(false);
+  const [many, setMany] = useState(false);
   const [mode, setMode] = useParam('by', 'words');
   return (
     <>
       <PageHeader title="Candidates">
-        {can.write && <><Button look="secondary" onClick={() => setImporting(true)}>Import a list</Button><Button onClick={() => setAdding('1')}>Add candidate</Button></>}
+        {can.write && <><Button look="secondary" onClick={() => setImporting(true)}>Import a list</Button><Button look="secondary" onClick={() => setMany(true)}>Add many resumes</Button><Button onClick={() => setAdding('1')}>Add candidate</Button></>}
       </PageHeader>
       <Tabs value={mode} onChange={setMode} items={[{ value: 'words', label: 'Everyone' }, { value: 'need', label: 'Search by need' }]} />
       {mode === 'need' ? <ByNeed /> : <Everyone />}
       <AddDialog open={!!adding} onClose={() => setAdding('')} />
+      <ManyResumes open={many} onClose={() => setMany(false)} />
       <ImportDialog open={importing} onClose={() => setImporting(false)} />
     </>
   );
@@ -67,7 +70,7 @@ function Everyone() {
       </div>
       <Load query={query} empty={(d) => !d.data.length && (search
         ? <Empty title={`No candidate matches "${search}"`} action={<Button look="secondary" onClick={() => setSearch('')}>Show everyone</Button>} />
-        : <Empty title="No candidates yet">People who apply are added by themselves. You can also add someone from a resume, or import a list.</Empty>)}>
+        : <Empty title="No candidates yet">People who apply are added by themselves. You can also add a folder of resumes, or import a list.</Empty>)}>
         {({ data, pagination }) => (
           <>
             <Table head={[...(can.write ? [{ label: 'Select', hide: true }] : []), 'Name', 'Location', 'Skills', 'Tags', 'Added']}>

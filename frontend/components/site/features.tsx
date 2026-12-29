@@ -113,7 +113,7 @@ const AREAS: { value: string; label: string; scene: ReactNode; features: [string
     ['Copy, close, reopen', 'Hiring for the same role again takes a minute.'],
   ] },
   { value: 'people', label: 'Candidates', scene: <ProfileScene />, features: [
-    ['Resumes read for you', 'Contact details, skills and experience are filled in from PDF, Word and text files.'],
+    ['Resumes read for you', 'Contact details, skills and experience are filled in from PDF, Word and text files, even scanned ones, one by one or a folder at once.'],
     ['Match with the job', 'A score with its reasons: what speaks for someone, and what is missing.'],
     ['One person, one record', 'All applications, interviews and messages of a person in one place.'],
     ['Import and export', 'Bring your existing list as a CSV file, and take it with you any time.'],
@@ -129,7 +129,7 @@ const AREAS: { value: string; label: string; scene: ReactNode; features: [string
     ['Offers online', 'Pay, start date, benefits and a deadline, accepted or declined with one click.'],
   ] },
   { value: 'messages', label: 'Messages and campaigns', scene: <CampaignScene />, features: [
-    ['Shared inbox', 'Talk to candidates where their application is, not in a private mailbox.'],
+    ['Shared inbox', 'Talk to candidates where their application is. What they answer by email appears there too.'],
     ['Email campaigns', 'Tell past candidates about a new role, each addressed by name.'],
     ['The right audience', 'Choose people by their skills and see who will get it before you send.'],
     ['Scheduling', 'Send now or later. Pause and continue while it runs.'],

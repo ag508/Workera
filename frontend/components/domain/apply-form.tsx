@@ -98,7 +98,7 @@ export function ApplyForm({ form, company }: { form: PublicForm; company?: strin
       )}
       {problem && <Notice tone="bad">{problem}</Notice>}
       {filled === 'yes' && <Notice>We filled in your details from the resume. Please check them.</Notice>}
-      {filled === 'unreadable' && <Notice tone="warning">This file has no text we can read, perhaps because it is a scan. The team can still open it, but a version with text helps them find you.</Notice>}
+      {filled === 'unreadable' && <Notice tone="warning">We could not read the text in this file. The team can still open it, but a clearer version helps them find you.</Notice>}
       {fields.filter((f) => f.type !== 'file').map((f) => <Question key={f.id} field={f} value={known[f.id]} fixed={!!me && f.id === 'email'} />)}
       {form.settings.collectCoverLetter && !fields.some((f) => f.id === 'coverLetter') && <Textarea label="Cover letter" name="coverLetter" optional rows={7} />}
       <p className="text-xs text-slate">Your answers go to the company that offers this job. See the <a href="/privacy" className="underline">privacy policy</a>.</p>

@@ -105,7 +105,7 @@ function Mailbox() {
   const check = useAction(team.boards.checkMailbox, { done: (m) => (m?.error ? undefined : 'Mailbox read') });
   const disconnect = useAction(team.boards.disconnectMailbox, { done: 'Mailbox disconnected' });
   return (
-    <Section title="Applications by email" note="Job boards such as Naukri can send applications to a mailbox. Workera reads it every five minutes and turns each email with a resume into an applicant. Use a separate mailbox if you can. Workera changes nothing in it.">
+    <Section title="Applications and answers by email" note="Workera reads this mailbox every five minutes. Applications that job boards such as Naukri send there become applicants, and answers to your emails appear in the inbox. Candidates then see this address when they answer. Use a separate mailbox if you can. Workera changes nothing in it.">
       <div className="flex flex-wrap items-center justify-between gap-4 border-y border-line py-5">
         <div className="min-w-0 max-w-md">
           <p className="flex items-center gap-2.5 font-semibold">{query.data?.user || 'No mailbox'}<Status tone={query.data ? (query.data.error ? 'bad' : 'active') : 'neutral'}>{query.data ? (query.data.error ? 'Problem' : 'Connected') : 'Not connected'}</Status></p>

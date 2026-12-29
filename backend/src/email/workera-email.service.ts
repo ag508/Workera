@@ -1,8 +1,14 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { randomBytes } from 'crypto';
 import { ConfigService } from '@nestjs/config';
+import { isEmail } from 'class-validator';
+import { DataSource } from 'typeorm';
+import { Tenant } from '../database/entities/tenant.entity';
+import { User } from '../database/entities/user.entity';
 import * as nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 import { render as renderReactEmail } from '@react-email/render';
+import { ANSWER_LINE, Answers } from './answers';
 import * as templates from './react-templates';
 
 /** Minimal HTML→text for email plaintext alternatives. */
@@ -32,6 +38,8 @@ export interface SendEmailOptions {
   cc?: string | string[];
   bcc?: string | string[];
   replyTo?: string;
+  /** Comes back in the headers of an answer, and says where it belongs. See `answers()`. */
+  reference?: string;
   /** For bulk mail: adds the one-click unsubscribe headers. */
   unsubscribeUrl?: string;
   attachments?: Array<{
@@ -40,6 +48,9 @@ export interface SendEmailOptions {
     contentType?: string;
   }>;
 }
+
+const referenceHeaders = ({ reference }: SendEmailOptions): Record<string, string> =>
+  reference ? { References: `<${reference}.0@workera>` } : {};
 
 const unsubscribeHeaders = ({ unsubscribeUrl }: SendEmailOptions): Record<string, string> =>
   unsubscribeUrl ? { 'List-Unsubscribe': `<${unsubscribeUrl}>` } : {};
@@ -59,7 +70,10 @@ export class WorkeraEmailService {
     return this.provider !== 'none';
   }
 
-  constructor(private configService: ConfigService) {
+  constructor(
+    private configService: ConfigService,
+    private readonly dataSource: DataSource,
+  ) {
     this.initializeProvider();
   }
 
@@ -227,6 +241,8 @@ export class WorkeraEmailService {
           attachments,
           headers: {
             'X-Mailer': 'Workera/1.0',
+            'Auto-Submitted': 'auto-generated',
+            ...referenceHeaders(options),
             ...unsubscribeHeaders(options),
           },
         });
@@ -262,11 +278,12 @@ export class WorkeraEmailService {
         },
         // Generate a Message-ID from our sending domain so Gmail treats the
         // message as coming from a stable source.
-        messageId: `<${Date.now()}.${Math.random().toString(36).slice(2)}@${sender.email.split('@')[1]}>`,
+        messageId: `<${options.reference ? `${options.reference}.` : ''}${Date.now()}.${randomBytes(6).toString('hex')}@${sender.email.split('@')[1]}>`,
         date: new Date(),
         headers: {
           'X-Mailer': 'Workera/1.0',
           'Auto-Submitted': 'auto-generated',
+          ...referenceHeaders(options),
           ...unsubscribeHeaders(options),
         },
       };
@@ -295,6 +312,20 @@ export class WorkeraEmailService {
       this.logger.error(`❌ Failed to send email: ${error.message}`);
       return { success: false, error: error.message };
     }
+  }
+
+  /**
+   * Where answers to an email go: into the connected mailbox, from which they
+   * are added to the conversation, or else to the person's own address.
+   */
+  async answers({ tenantId, email, threadId }: Answers): Promise<{ replyTo: string; reference?: string }> {
+    const { manager } = this.dataSource;
+    const tenant = await manager.findOneBy(Tenant, { id: tenantId });
+    const mailbox = (tenant?.settings as any)?.jobBoards?.mailbox;
+    if (!mailbox?.on || !isEmail(mailbox.user)) return { replyTo: email };
+    if (threadId) return { replyTo: mailbox.user, reference: `workera.t.${threadId}` };
+    const user = await manager.findOneBy(User, { tenantId, email });
+    return user ? { replyTo: mailbox.user, reference: `workera.u.${user.id}` } : { replyTo: email };
   }
 
   /** False in development without credentials, where messages are only logged. */
@@ -344,37 +375,42 @@ export class WorkeraEmailService {
     return this.send(email, templates.applicationStatusUpdate(data));
   }
 
-  /** `replyTo` is a person at the company, so that an answer reaches someone. */
   sendInterviewScheduled(
     email: string,
     data: Omit<Data<typeof templates.interviewScheduled>, 'canReply'>,
-    replyTo?: string,
+    answers?: Answers,
   ): Result {
-    return this.send(email, templates.interviewScheduled({ ...data, canReply: !!replyTo }), replyTo);
+    return this.send(email, templates.interviewScheduled({ ...data, canReply: !!answers }), answers);
   }
 
   sendInterviewReminder(
     email: string,
     data: Omit<Data<typeof templates.interviewReminder>, 'canReply'>,
-    replyTo?: string,
+    answers?: Answers,
   ): Result {
-    return this.send(email, templates.interviewReminder({ ...data, canReply: !!replyTo }), replyTo);
+    return this.send(email, templates.interviewReminder({ ...data, canReply: !!answers }), answers);
   }
 
-  sendNewMessageNotification(email: string, data: Data<typeof templates.newMessage>, replyTo: string): Result {
-    return this.send(email, templates.newMessage(data), replyTo);
+  sendNewMessageNotification(email: string, data: Data<typeof templates.newMessage>, answers: Answers): Result {
+    return this.send(email, templates.newMessage(data), answers);
   }
 
   sendPasswordReset(email: string, userName: string, resetLink: string, expiryHours = 1): Result {
     return this.send(email, templates.passwordReset({ userName, resetLink, expiryHours }));
   }
 
-  sendOfferLetter(email: string, data: Data<typeof templates.offerLetter>, replyTo: string): Result {
-    return this.send(email, templates.offerLetter(data), replyTo);
+  sendOfferLetter(email: string, data: Data<typeof templates.offerLetter>, answers: Answers): Result {
+    return this.send(email, templates.offerLetter(data), answers);
   }
 
-  private async send(to: string, { subject, body }: ReturnType<typeof templates.otp>, replyTo?: string): Result {
-    return this.sendEmail({ to, subject, html: await renderReactEmail(body), replyTo });
+  private async send(to: string, { subject, body }: ReturnType<typeof templates.otp>, answers?: Answers): Result {
+    const back = answers && (await this.answers(answers));
+    let html = await renderReactEmail(body);
+    if (back?.reference) {
+      const line = `<div style="padding:8px;text-align:center;font:12px Arial,sans-serif;color:#8a8a8a">${ANSWER_LINE}</div>`;
+      html = html.replace(/<body[^>]*>/, (tag) => tag + line);
+    }
+    return this.sendEmail({ to, subject, html, ...back });
   }
 
   /**

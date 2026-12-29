@@ -39,6 +39,15 @@ const COLUMNS = [
 ] as const;
 const PROFILE = ['summary', 'experience', 'education', 'certifications', 'projects'] as const;
 
+class KnownCandidate extends ConflictException {
+  constructor(
+    readonly candidate: Candidate,
+    email: string,
+  ) {
+    super(`${email} is already in your candidates`);
+  }
+}
+
 const ROW_PROBLEM: Record<string, string> = {
   email: 'the email address is missing or not valid',
   firstName: 'the name is missing',
@@ -70,26 +79,55 @@ export class CandidatesService {
     return candidate;
   }
 
-  async createFromResume(upload: ResumeUploadDto, actor: AuthUser): Promise<Candidate> {
+  /** Uploading the same folder again changes nothing. */
+  async fromFolder({ resume, jobId }: { resume: ResumeUploadDto; jobId?: string }, actor: AuthUser) {
+    let candidate: Candidate;
+    let isNew = true;
+    try {
+      candidate = await this.createFromResume(resume, actor, true);
+    } catch (error) {
+      if (!(error instanceof KnownCandidate)) throw error;
+      candidate = error.candidate;
+      isNew = false;
+    }
+    let onJob = false;
+    if (jobId) {
+      try {
+        await this.applications.add(actor.tenantId, candidate.id, jobId, actor);
+        onJob = true;
+      } catch (error) {
+        if (!(error instanceof ConflictException)) throw error;
+      }
+    }
+    const { id, firstName, lastName, email } = candidate;
+    return { candidate: { id, firstName, lastName, email }, isNew, onJob };
+  }
+
+  async createFromResume(upload: ResumeUploadDto, actor: AuthUser, quickly = false): Promise<Candidate> {
     const file = await this.files.readResume(upload);
-    const { personalInfo } = await this.parser.parseResumeWithAI(file.text);
+    const { personalInfo } = await (quickly ? this.parser.parseQuickly(file.text) : this.parser.parseResumeWithAI(file.text));
     if (!personalInfo.email) {
       throw new BadRequestException(
         hasText(file.text)
           ? 'No email address found in this resume. Add the candidate by hand.'
-          : 'This file has no text to read, perhaps because it is a scan. Add the candidate by hand and attach the file there.',
+          : 'No text could be read in this file. Add the candidate by hand and attach the file there.',
       );
     }
-    await this.requireNew(personalInfo.email, actor.tenantId);
-    const candidate = await this.candidates.save(
-      this.candidates.create({
-        email: personalInfo.email.toLowerCase(),
-        firstName: personalInfo.firstName || personalInfo.email.split('@')[0],
-        lastName: personalInfo.lastName || '',
-        skills: [],
-        tenantId: actor.tenantId,
-      }),
-    );
+    const email = personalInfo.email.toLowerCase();
+    const candidate = await this.candidates.manager.transaction(async (manager) => {
+      // A folder may hold two resumes of one person, read at the same moment.
+      await manager.query('select pg_advisory_xact_lock(hashtext($1))', [`candidate:${actor.tenantId}:${email}`]);
+      await this.requireNew(email, actor.tenantId);
+      return manager.save(
+        manager.create(Candidate, {
+          email,
+          firstName: personalInfo.firstName || email.split('@')[0],
+          lastName: personalInfo.lastName || '',
+          skills: [],
+          tenantId: actor.tenantId,
+        }),
+      );
+    });
     await this.addResume(candidate, file);
     await this.log(ActivityType.CANDIDATE_CREATED, candidate, actor, 'was added from a resume');
     return this.get(candidate.id, actor.tenantId);
@@ -263,13 +301,14 @@ export class CandidatesService {
       tenantId: actor.tenantId,
       emailOptOut: false,
     });
+    const back = await this.email.answers(actor);
     let sent = 0;
     for (const candidate of found) {
       const { success, error } = await this.email.sendEmail({
         to: candidate.email,
         subject,
         text: message,
-        replyTo: actor.email,
+        ...back,
       });
       if (success) sent++;
       else this.logger.warn(`Bulk email to candidate ${candidate.id} failed: ${error}`);
@@ -323,9 +362,8 @@ export class CandidatesService {
   }
 
   private async requireNew(email: string, tenantId: string) {
-    if (await this.applications.findCandidate(email, tenantId)) {
-      throw new ConflictException(`${email} is already in your candidates`);
-    }
+    const candidate = await this.applications.findCandidate(email, tenantId);
+    if (candidate) throw new KnownCandidate(candidate, email);
   }
 
   private async log(type: ActivityType, candidate: Candidate, actor: AuthUser, what: string) {

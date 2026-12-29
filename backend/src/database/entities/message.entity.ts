@@ -14,6 +14,7 @@ import {
 @Index(['tenantId', 'createdAt'])
 @Index(['recipientEmail'])
 @Index(['senderEmail'])
+@Index(['tenantId', 'emailId'], { unique: true })
 export class Message {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -81,6 +82,10 @@ export class Message {
 
   @Column({ default: false })
   emailNotificationSent: boolean;
+
+  /** Of the email this came from, so that it is taken in only once. */
+  @Column({ nullable: true, select: false })
+  emailId: string;
 
   @CreateDateColumn()
   createdAt: Date;

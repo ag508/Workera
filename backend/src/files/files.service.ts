@@ -5,6 +5,7 @@ import { EntityManager, Repository } from 'typeorm';
 import * as mammoth from 'mammoth';
 import { PDFParse } from 'pdf-parse';
 import { StoredFile } from '../database/entities/stored-file.entity';
+import { OcrService } from './ocr.service';
 
 export class ResumeUploadDto {
   @IsString()
@@ -14,7 +15,7 @@ export class ResumeUploadDto {
 
   /** Base64, without a `data:` prefix. */
   @IsString()
-  @IsNotEmpty()
+  @IsNotEmpty({ message: 'This file is empty' })
   contentBase64: string;
 }
 
@@ -25,7 +26,7 @@ export interface ResumeFile {
   text: string;
 }
 
-/** A scan or a photo has no text; people can still open it, but nothing can be read from it. */
+/** Too little text means that it could not be read, not even as a scan. People can still open the file. */
 export const hasText = (text: string) => (text || '').replace(/\s/g, '').length >= 40;
 
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -37,6 +38,7 @@ export class FilesService {
   constructor(
     @InjectRepository(StoredFile)
     private readonly files: Repository<StoredFile>,
+    private readonly ocr: OcrService,
   ) {}
 
   /** Checks an upload by its content, not its name, and reads its text. */
@@ -52,7 +54,9 @@ export class FilesService {
         const parser = new PDFParse({ data: new Uint8Array(content) });
         try {
           const { text } = await parser.getText();
-          return { name, content, mimeType: 'application/pdf', text: this.clean(text) };
+          const written = this.clean(text);
+          const read = hasText(written) ? '' : this.clean(await this.ocr.readPdf(content));
+          return { name, content, mimeType: 'application/pdf', text: read || written };
         } finally {
           await parser.destroy();
         }

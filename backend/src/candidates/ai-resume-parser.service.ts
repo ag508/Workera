@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { NvidiaNimService } from '../ai/nvidia-nim.service';
 import { readByRules, splitName } from './resume-rules';
@@ -108,10 +109,36 @@ export class AIResumeParserService {
 
   constructor(private readonly nim: NvidiaNimService) {}
 
-  /**
-   * Use AI to parse resume text and extract structured data
-   */
+  /** By the text. A resume is needed several times in a row: to find the person, to store it, to compare it with the job. */
+  private readonly known = new Map<string, { until: number; result: Promise<ParsedResumeData> }>();
+
+  /** Uses AI when it is set up. Asks it only once per resume. */
   async parseResumeWithAI(resumeText: string): Promise<ParsedResumeData> {
+    return this.remember(resumeText, () => this.askAI(resumeText));
+  }
+
+  /**
+   * For many resumes at once: AI takes long and allows few questions a minute,
+   * so it is only asked about a resume whose essentials the rules do not find.
+   */
+  async parseQuickly(resumeText: string): Promise<ParsedResumeData> {
+    const read = this.parseByRules(resumeText);
+    const { firstName, email } = read.personalInfo;
+    const complete = firstName && email && read.skills.technical.length > 1 && read.experience.some((e) => e.position && e.startDate);
+    return complete ? this.remember(resumeText, async () => read) : this.parseResumeWithAI(resumeText);
+  }
+
+  private async remember(text: string, read: () => Promise<ParsedResumeData>): Promise<ParsedResumeData> {
+    const now = Date.now();
+    for (const [key, { until }] of this.known) if (until < now || this.known.size > 50) this.known.delete(key);
+    const key = createHash('sha256').update(text || '').digest('hex');
+    const entry = this.known.get(key) || { until: now + 10 * 60000, result: read() };
+    this.known.set(key, entry);
+    // Everyone gets their own copy to change.
+    return structuredClone(await entry.result);
+  }
+
+  private async askAI(resumeText: string): Promise<ParsedResumeData> {
     if (!this.nim.isEnabled()) {
       this.logger.warn('AI not configured, reading the resume by rules');
       return this.parseByRules(resumeText);

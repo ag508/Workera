@@ -53,7 +53,7 @@ const QUESTIONS = [
   ['Does a computer decide who gets rejected?', 'No. Workera compares resumes with the job and suggests an order. People on your team move applicants forward or turn them down.'],
   ['Does it work without AI?', 'Yes. Without an AI key, resumes are read by fixed rules, matching compares skills and search compares words. With one, all three also understand meaning. The app tells you which one was used.'],
   ['Which calendars and meeting tools does it work with?', 'Google Calendar with Google Meet, and Zoom. For anything else, paste the meeting link or enter an address.'],
-  ['Can we bring the candidates we already have?', 'Yes. Import a list as a CSV file, or add single people from their resume. You can export your candidates at any time, too.'],
+  ['Can we bring the candidates we already have?', 'Yes. Import a list as a CSV file, or add a whole folder of resumes at once, scans included. You can export your candidates at any time, too.'],
   ['Do we have to use requests and approvals?', 'No. You can publish a job directly and add approvals when your company needs them.'],
 ];
 

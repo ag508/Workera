@@ -2,12 +2,16 @@ import { lookup } from 'dns/promises';
 import { isIP } from 'net';
 import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { convert } from 'html-to-text';
 import { ImapFlow } from 'imapflow';
 import { AddressObject, ParsedMail, simpleParser } from 'mailparser';
 import { Repository } from 'typeorm';
 import { seal, unseal } from '../common/secrets';
 import { Job, JobStatus } from '../database/entities/job.entity';
+import { readReference } from '../email/answers';
+import { MessagesService } from '../messages/messages.service';
 import { SchedulerService } from '../scheduler/scheduler.service';
+import { answerText } from './answer-text';
 import { boardByMail } from './boards';
 import { InboundService } from './inbound.service';
 import { JobBoardSettingsService, MailboxSettings } from './settings.service';
@@ -21,7 +25,7 @@ const addresses = (field?: AddressObject | AddressObject[]) =>
   [field].flat().flatMap((f) => f?.value || []).map((v) => ({ name: v.name, address: (v.address || '').toLowerCase() }));
 const plain = (text = '') => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}+#]+/gu, ' ').trim()} `;
 
-/** Turns applications that job boards send by email into applications. Reads only; nothing in the mailbox changes. */
+/** Turns emails into applications, and answers to our own emails into messages. Reads only; nothing in the mailbox changes. */
 @Injectable()
 export class MailboxService implements OnModuleInit {
   private readonly logger = new Logger(MailboxService.name);
@@ -31,11 +35,12 @@ export class MailboxService implements OnModuleInit {
     @InjectRepository(Job) private readonly jobs: Repository<Job>,
     private readonly settings: JobBoardSettingsService,
     private readonly inbound: InboundService,
+    private readonly messages: MessagesService,
     private readonly scheduler: SchedulerService,
   ) {}
 
   onModuleInit() {
-    this.scheduler.every(5, 'Application mailboxes', async () => {
+    this.scheduler.every(5, 'Mailboxes', async () => {
       for (const { id } of await this.settings.withMailbox()) await this.check(id);
     });
   }
@@ -94,7 +99,7 @@ export class MailboxService implements OnModuleInit {
           const info = await client.fetchOne(String(uid), { size: true }, { uid: true });
           if (info && info.size <= MAX_MESSAGE) {
             const message = await client.fetchOne(String(uid), { source: true }, { uid: true });
-            if (message && message.source) await this.take(tenantId, await simpleParser(message.source), jobs, `${validity}:${uid}`);
+            if (message && message.source) await this.take(tenantId, await simpleParser(message.source), jobs, `${validity}:${uid}`, mailbox.user);
           }
           lastUid = uid;
         }
@@ -109,8 +114,40 @@ export class MailboxService implements OnModuleInit {
     return this.status(tenantId);
   }
 
-  private async take(tenantId: string, mail: ParsedMail, jobs: Job[], fallbackId: string) {
+  async take(tenantId: string, mail: ParsedMail, jobs: Job[], fallbackId: string, mailbox: string) {
     const [sender] = addresses(mail.from);
+    const header = (name: string) => String(mail.headers.get(name) || '');
+    // Our own emails, when they are sent from the same mailbox.
+    if (/^workera/i.test(header('x-mailer'))) return;
+
+    // With an attachment, the parser leaves out the text of an email that is only HTML.
+    if (!mail.text && mail.html) {
+      // A quoted email can bring its own page along, which would be taken for the whole.
+      const content = mail.html.replace(/<head\b[\s\S]*?<\/head>|<\/?(html|body)\b[^>]*>/gi, '');
+      mail.text = convert(content, { wordwrap: false, selectors: [{ selector: 'img', format: 'skip' }, { selector: 'a', options: { ignoreHref: true } }] });
+    }
+
+    // The email that was answered comes last.
+    const about = readReference([mail.references, mail.inReplyTo].flat().filter(Boolean).join(' '));
+    if (about) {
+      // Out-of-office notes and failed deliveries are not answers.
+      const automatic = !/^(no)?$/i.test(header('auto-submitted')) || /^(bulk|junk|auto_reply)$/i.test(header('precedence')) || !!header('x-autoreply');
+      if (automatic || !sender?.address) return;
+      const names = mail.attachments.filter((a) => a.filename && !a.related).map((a) => a.filename);
+      const files = names.length && `[Attached: ${names.join(', ')}. Open the email in ${mailbox} to see ${names.length === 1 ? 'it' : 'them'}.]`;
+      const content = [answerText(mail.text), files].filter(Boolean).join('\n\n');
+      if (!content) return;
+      await this.messages.receiveEmail(tenantId, {
+        about,
+        from: sender.address,
+        subject: mail.subject || '',
+        content,
+        emailId: (mail.messageId || fallbackId).slice(0, 500),
+        mailbox,
+      });
+      return;
+    }
+
     const board = boardByMail(sender?.address);
     const file = mail.attachments.find((a) => RESUME.test(a.filename || ''));
     const job = this.findJob(mail, jobs);

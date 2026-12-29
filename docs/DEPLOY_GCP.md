@@ -107,6 +107,7 @@ Deploy to Cloud Run:
 # Build and push the image first (Step 7 shows the build commands), then deploy
 gcloud run deploy workera-backend \
   --image gcr.io/YOUR_PROJECT_ID/workera-backend \
+  --memory 1Gi \
   --platform managed \
   --region us-central1 \
   --allow-unauthenticated \

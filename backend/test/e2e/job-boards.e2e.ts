@@ -202,7 +202,7 @@ describe('job boards', () => {
       const jobs = await h.db.query('select * from jobs where "tenantId" = $1 and status = $2', [acme.user.tenantId, 'posted']);
       const file = (name: string, email: string) => [{ filename: 'cv.txt', content: Buffer.from(RESUME(name, email), 'base64') }];
       const from = (address: string, name = '') => ({ value: [{ address, name }] });
-      const take = (mail: any, id: string) => mailbox.take(acme.user.tenantId, { attachments: [], ...mail }, jobs, id);
+      const take = (mail: any, id: string) => mailbox.take(acme.user.tenantId, { attachments: [], headers: new Map(), ...mail }, jobs, id, 'jobs@acme.test');
       await take({ from: from('info@naukri.com'), subject: 'New applicant for Site Reliability Engineer', attachments: file('MEERA NAIR', 'meera@mail.test') }, '1');
       await take({ from: from('jon@mail.test', 'Jon Vale'), to: from(`jobs+${job.id.slice(0, 8)}@acme.test`), subject: 'Hello', attachments: file('X', 'other@mail.test') }, '2');
       await take({ from: from('info@naukri.com'), subject: 'A resume for you', attachments: file('Lost Person', 'lost@mail.test') }, '3');

@@ -9,6 +9,7 @@ import {
   CandidateFromResumeDto,
   CandidateIdsDto,
   CreateCandidateDto,
+  ResumeFromFolderDto,
   SearchCandidatesDto,
   UpdateCandidateDto,
   UploadResumeDto,
@@ -33,6 +34,12 @@ export class CandidatesController {
   @Post('from-resume')
   async createFromResume(@CurrentUser() user: AuthUser, @Body() dto: CandidateFromResumeDto) {
     return { success: true, data: await this.candidates.createFromResume(dto.resume, user) };
+  }
+
+  /** For a whole folder, one file per request. */
+  @Post('from-resume/many')
+  async fromFolder(@CurrentUser() user: AuthUser, @Body() dto: ResumeFromFolderDto) {
+    return { success: true, data: await this.candidates.fromFolder(dto, user) };
   }
 
   @AnyRole()

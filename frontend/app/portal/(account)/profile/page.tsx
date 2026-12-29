@@ -14,7 +14,7 @@ import { useCandidate } from '@/lib/session';
 export default function MyProfilePage() {
   const me = useCandidate().data!;
   const save = useAction(portal.account.update, { done: 'Profile saved', quiet: true });
-  const upload = useAction(async (file: File) => portal.account.importResume(await toUpload(file)), { done: (r) => (r.readable ? 'Resume saved and your profile updated from it' : 'Resume saved. It has no text we can read, so please fill in your profile yourself.'), quiet: true });
+  const upload = useAction(async (file: File) => portal.account.importResume(await toUpload(file)), { done: (r) => (r.readable ? 'Resume saved and your profile updated from it' : 'Resume saved. We could not read its text, so please fill in your profile yourself.'), quiet: true });
   const open = useAction(() => portal.account.resume(me.resumeUrl!));
   const exportData = useAction(portal.account.exportData, { then: (data) => saveFile(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'my-data.json') });
   const erase = useAction(portal.account.erase, {

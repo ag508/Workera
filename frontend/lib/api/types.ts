@@ -494,3 +494,6 @@ export interface MyInterview {
   timezone: string | null; durationMinutes: number; meetingLink: string | null; location: string | null; interviewerName: string | null;
 }
 export interface RecommendedJob { job: Job; matchScore: number; matchedSkills: string[]; missingSkills: string[]; recommendation: string }
+
+/** What became of one file from a folder. */
+export interface FromFolder { candidate: { id: string; firstName: string; lastName: string; email: string }; isNew: boolean; onJob: boolean }

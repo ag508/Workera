@@ -107,7 +107,7 @@ Set up under **Settings > Job boards**, chosen per job when publishing. Applicat
 | Board reads a job list, after approval | LinkedIn, Indeed, ZipRecruiter | Apply as a partner |
 | Posted by hand | Naukri, foundit, Shine | Send their application emails to the connected mailbox |
 
-Boards other than Telegram can only reach an installation on the internet; set `FRONTEND_URL` and `PUBLIC_API_URL` to its public addresses. A connected mailbox (IMAP, port 993) is read every five minutes. Emails with a resume that come from a known board, or name an open job in the subject or text, become applications; unclear ones wait above the applicant list.
+Boards other than Telegram can only reach an installation on the internet; set `FRONTEND_URL` and `PUBLIC_API_URL` to its public addresses. A connected mailbox (IMAP, port 993) is read every five minutes. It also becomes the answer address of emails to candidates, so that their answers appear in the inbox. Emails with a resume that come from a known board, or name an open job in the subject or text, become applications; unclear ones wait above the applicant list.
 
 ## License
 

@@ -52,6 +52,12 @@ export class CandidateFromResumeDto {
   @IsNotEmpty() @ValidateNested() @Type(() => ResumeUploadDto) resume: ResumeUploadDto;
 }
 
+/** One of many files. People who are known already are fine. */
+export class ResumeFromFolderDto extends CandidateFromResumeDto {
+  /** Adds the person to this job as well. */
+  @IsOptional() @IsUUID() jobId?: string;
+}
+
 /** A file, or pasted text. */
 export class UploadResumeDto {
   @IsOptional() @ValidateNested() @Type(() => ResumeUploadDto) resume?: ResumeUploadDto;

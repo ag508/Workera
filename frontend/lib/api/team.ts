@@ -92,6 +92,7 @@ export const team = {
     get: (id: string) => get<T.Candidate>(`/candidates/${id}`),
     create: (body: object) => post<T.Candidate>('/candidates', body),
     fromResume: (resume: Upload) => post<T.Candidate>('/candidates/from-resume', { resume }),
+    fromFolder: (resume: Upload, jobId?: string) => post<T.FromFolder>('/candidates/from-resume/many', { resume, jobId }),
     update: (id: string, body: object) => put<T.Candidate>(`/candidates/${id}`, body),
     addResume: (id: string, resume: Upload) => post(`/candidates/${id}/resume`, { resume }),
     analyze: (id: string, jobId: string) => post<T.Fit>(`/candidates/${id}/analyze`, { jobId }),

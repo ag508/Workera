@@ -388,7 +388,7 @@ export class ApplicationsService {
         benefits: dto.benefits,
         responseDeadline: longDate(dto.responseDeadline),
         offerUrl: await this.portalUrl(job),
-      }, actor.email);
+      }, actor);
     });
     return this.get(id, tenantId);
   }

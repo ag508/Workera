@@ -169,7 +169,7 @@ export class InterviewsService implements OnModuleInit {
             `Your interview for ${interview.application.job.title} on ${this.when(interview).join(' at ')} ` +
             `has been cancelled. We will be in touch about next steps.\n\n` +
             (await this.applications.companyName(interview.application.job)),
-          replyTo: actor.email,
+          ...(await this.email.answers(actor)),
         }),
       );
       await this.tellInterviewer(interview, actor, 'Interview cancelled');
@@ -239,7 +239,7 @@ export class InterviewsService implements OnModuleInit {
     const { success } = await this.email.sendInterviewReminder(
       interview.application.candidate.email,
       await this.details(interview),
-      interview.interviewer?.email,
+      interview.interviewer && { tenantId, email: interview.interviewer.email },
     );
     if (success) await this.interviews.update(id, { remindedAt: new Date() });
     return success;
@@ -332,7 +332,7 @@ export class InterviewsService implements OnModuleInit {
       const { success, error } = await this.email.sendInterviewScheduled(
         interview.application.candidate.email,
         { ...(await this.details(interview)), changed },
-        interview.interviewer?.email || actor.email,
+        { tenantId: interview.tenantId, email: interview.interviewer?.email || actor.email },
       );
       if (!success) throw new Error(error);
     });

@@ -12,7 +12,7 @@ Emails were caught by test mailboxes. NVIDIA, Cloudflare and Zoom were also trie
 
 ## The 17 faults found in that test, all fixed
 
-Each has a test in `backend/test/e2e/repairs.e2e.ts`, `backend/test/resume-rules.spec.ts` or `frontend/tests`, except 8 (scans) and 17.
+Each has a test in `backend/test/e2e/repairs.e2e.ts`, `backend/test/resume-rules.spec.ts` or `frontend/tests`, except 17.
 
 | | Fault | Now |
 |---|---|---|
@@ -23,8 +23,8 @@ Each has a test in `backend/test/e2e/repairs.e2e.ts`, `backend/test/resume-rules
 | 5 | Candidate search ignored skills | Skills are searched |
 | 6 | Two first visitors at once could see an error on an application page | They share one form; six visitors at once tested |
 | 7 | Poor reading of resumes without AI | Reads name, phone, location, jobs, education and skills. Unusual layouts still come out incomplete |
-| 8 | Unreadable files accepted silently | Empty and wrong files are refused at once; a scan is kept, with a message that it cannot be read |
-| 9 | "Answer by email" was not true | Answers go to the teammate's own mailbox. They do not appear in Workera |
+| 8 | Unreadable files accepted silently | Empty and wrong files are refused at once; the text in scans is recognized, and a message says when that fails |
+| 9 | "Answer by email" was not true | With a connected mailbox, answers appear in the conversation. Without one, they go to the teammate's own address |
 | 10 | Interviewers got no email | They do when an interview is booked, changed or cancelled |
 | 11 | Recruiters got no email about an offer's answer | The person who sent the offer does |
 | 12 | Reminders only by hand | Sent automatically a day ahead, once |
@@ -36,9 +36,9 @@ Each has a test in `backend/test/e2e/repairs.e2e.ts`, `backend/test/resume-rules
 
 ## Still missing
 
-- Answers by email do not appear in Workera; they reach the sender's own mailbox.
-- Resumes cannot be added as a whole folder at once.
-- Text in scanned resumes cannot be read.
+- Files attached to an answer by email are named in the conversation, but stay in the mailbox.
+- Scans are read in English letters only: accents can come out wrong, and other scripts are not read. Photos (JPG, PNG) are not accepted as resumes.
+- After 3 pages, a scan is not read further.
 
 ## Features
 
@@ -83,7 +83,8 @@ Each has a test in `backend/test/e2e/repairs.e2e.ts`, `backend/test/resume-rules
 | Applications from an email inbox | Works, tested with a real mailbox |
 | Applications sent by a job board (Talent.com format) | Works; tested with a stand-in |
 | Unclear applications wait for a person | Works |
-| Resumes from a folder of files | Missing |
+| Resumes from a folder, up to 300 files, straight to a job if wanted | Works |
+| Scanned resumes | Works; read on the server itself, nothing is sent out |
 | Search by name, email or skill | Works |
 | Search by need | Works, by meaning and by words |
 | Tags, email to several people, export, delete | Works |
@@ -116,7 +117,7 @@ Each has a test in `backend/test/e2e/repairs.e2e.ts`, `backend/test/resume-rules
 | Messages between team and candidate, both ways, with email notice | Works |
 | Star, archive, search | Works |
 | Delete a message | Works |
-| Answer by email | Goes to the sender's own mailbox, not into Workera |
+| Answer by email, shown in the conversation | Works, tested with a real mailbox; needs a connected mailbox |
 | Campaign: choose people, fill in names, send, unsubscribe | Works |
 | Campaign: schedule, cancel, delete | Works |
 | Campaign: pause a scheduled one | Works |

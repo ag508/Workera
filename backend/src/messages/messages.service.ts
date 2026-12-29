@@ -28,6 +28,17 @@ export interface MessageFilters {
   offset?: number;
 }
 
+/** An answer to one of our emails. */
+export interface EmailAnswer {
+  about: { kind: 't' | 'u'; id: string };
+  from: string;
+  subject: string;
+  content: string;
+  emailId: string;
+  /** The mailbox it arrived in. */
+  mailbox: string;
+}
+
 interface Person {
   email: string;
   name: string;
@@ -77,6 +88,53 @@ export class MessagesService {
       jobTitle: root.jobTitle,
       sendEmailNotification,
     }, root);
+  }
+
+  /** Adds an answer that came by email to its conversation, or starts one with the teammate it is for. */
+  async receiveEmail(tenantId: string, answer: EmailAnswer): Promise<void> {
+    const { about, content, emailId } = answer;
+    const from = answer.from.toLowerCase();
+    let root = about.kind === 't' ? await this.rootOf(about.id, tenantId) : undefined;
+    if (about.kind === 't' && !root) return;
+
+    const teammate = root
+      ? (await this.findPerson(tenantId, root.senderEmail, true)) || (await this.findPerson(tenantId, root.recipientEmail, true))
+      : await this.userById(tenantId, about.id);
+    if (!teammate) return;
+
+    const sides = root && [root.senderEmail, root.recipientEmail].map((e) => e.toLowerCase());
+    const sender = await this.findPerson(tenantId, from);
+    if (!sender || (sides && !sides.includes(from)) || sender.email === teammate.email && !root) {
+      // Someone answered from another address. Who that is, is for a person to judge.
+      await this.bell.create({
+        tenantId,
+        userId: teammate.userId,
+        type: NotificationType.MESSAGE,
+        title: `Answer from an unknown address: ${from}`,
+        description: `"${content.slice(0, 120)}" Read it in the mailbox ${answer.mailbox}.`,
+        link: '/dashboard/inbox',
+      });
+      return;
+    }
+
+    const subject = answer.subject.replace(/^((re|aw|sv|antw|r|fwd?|wg)\s*:\s*)+/i, '').trim() || 'Your email';
+    root ||= await this.latestAbout(tenantId, subject, from, teammate.email);
+    const recipient = !root
+      ? teammate
+      : root.senderEmail.toLowerCase() === from
+        ? (await this.findPerson(tenantId, root.recipientEmail)) || { email: root.recipientEmail, name: root.recipientName }
+        : (await this.findPerson(tenantId, root.senderEmail)) || { email: root.senderEmail, name: root.senderName };
+    try {
+      await this.deliver(tenantId, sender, recipient, {
+        to: recipient.email,
+        subject: root ? `Re: ${root.subject}` : subject.slice(0, 200),
+        content,
+        jobTitle: root?.jobTitle,
+      }, root, emailId);
+    } catch (error) {
+      // Another server was reading the same mailbox and took it in first.
+      if (error.code !== '23505') throw error;
+    }
   }
 
   async getMessages(tenantId: string, email: string, filters: MessageFilters = {}) {
@@ -176,6 +234,7 @@ export class MessagesService {
     recipient: Person,
     dto: NewMessage,
     root?: Message,
+    emailId?: string,
   ): Promise<Message> {
     const message = await this.messages.save(
       this.messages.create({
@@ -191,6 +250,7 @@ export class MessagesService {
         candidateId: recipient.candidateId || sender.candidateId,
         jobTitle: dto.jobTitle,
         parentId: root?.id,
+        emailId,
       }),
     );
     if (root) {
@@ -219,7 +279,7 @@ export class MessagesService {
           sentAt: `${new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' })} UTC`,
           messagePreview: message.preview,
           messageUrl: `${base}${recipient.userId ? '/dashboard/inbox' : `/portal/messages?company=${encodeURIComponent(tenant?.domain || '')}`}`,
-        }, sender.email);
+        }, { tenantId, email: sender.email, threadId: root?.id || message.id });
         if (success) {
           message.emailNotificationSent = true;
           await this.messages.update(message.id, { emailNotificationSent: true });
@@ -228,24 +288,13 @@ export class MessagesService {
     } catch (error) {
       this.logger.error(`Message ${message.id} was saved but not announced: ${error.message}`);
     }
+    delete message.emailId;
     return message;
   }
 
   /** The thread that contains `id`, if this person takes part in it. */
   private async thread(id: string, tenantId: string, email: string, evenDeleted = false): Promise<Message> {
-    const found = await this.messages.findOneBy({ id, tenantId });
-    const root =
-      found &&
-      (await this.messages
-        .createQueryBuilder('message')
-        .addSelect(['message.starredBy', 'message.archivedBy', 'message.deletedBy'])
-        .leftJoinAndSelect('message.replies', 'reply')
-        .where('message.id = :id AND message.tenantId = :tenantId AND message.parentId IS NULL', {
-          id: found.parentId || found.id,
-          tenantId,
-        })
-        .orderBy('reply.createdAt', 'ASC')
-        .getOne());
+    const root = await this.rootOf(id, tenantId);
     if (
       !root ||
       ![root.senderEmail, root.recipientEmail].includes(email) ||
@@ -254,6 +303,40 @@ export class MessagesService {
       throw new NotFoundException('Message not found');
     }
     return root;
+  }
+
+  private async rootOf(id: string, tenantId: string): Promise<Message | null> {
+    const found = await this.messages.findOneBy({ id, tenantId });
+    return (
+      found &&
+      this.messages
+        .createQueryBuilder('message')
+        .addSelect(['message.starredBy', 'message.archivedBy', 'message.deletedBy'])
+        .leftJoinAndSelect('message.replies', 'reply')
+        .where('message.id = :id AND message.tenantId = :tenantId AND message.parentId IS NULL', {
+          id: found.parentId || found.id,
+          tenantId,
+        })
+        .orderBy('reply.createdAt', 'ASC')
+        .getOne()
+    );
+  }
+
+  /** So that a second answer to the same email continues the conversation the first one started. */
+  private latestAbout(tenantId: string, subject: string, one: string, other: string): Promise<Message | null> {
+    return this.messages
+      .createQueryBuilder('message')
+      .where('message.tenantId = :tenantId AND message.parentId IS NULL AND message.subject = :subject', { tenantId, subject })
+      .andWhere('LOWER(message.senderEmail) IN (:...both) AND LOWER(message.recipientEmail) IN (:...both)', {
+        both: [one, other.toLowerCase()],
+      })
+      .orderBy('message.updatedAt', 'DESC')
+      .getOne();
+  }
+
+  private async userById(tenantId: string, id: string): Promise<Person | null> {
+    const user = await this.messages.manager.findOneBy(User, { id, tenantId });
+    return user && this.findPerson(tenantId, user.email, true);
   }
 
   private asSeenBy(root: Message, email: string): Message {
@@ -300,7 +383,7 @@ export class MessagesService {
     };
   }
 
-  private async findPerson(tenantId: string, address: string): Promise<Person | null> {
+  private async findPerson(tenantId: string, address: string, teammate = false): Promise<Person | null> {
     const email = address.trim().toLowerCase();
     const find = <T>(entity: new () => T) =>
       this.messages.manager
@@ -309,6 +392,7 @@ export class MessagesService {
         .getOne() as Promise<any>;
 
     const user = await find(User);
+    if (teammate && !user) return null;
     const person = user || (await find(Candidate)) || (await find(CandidateUser));
     if (!person) return null;
     return {

@@ -88,6 +88,22 @@ test('candidates: from a resume, from a list, tags, export, search and removal',
   await expect(page.getByText('Hamburg').first()).toBeVisible();
 
   await page.goto('/dashboard/candidates');
+  // Many at once: a new person, the same one again, and a file that is none of these.
+  await page.getByRole('button', { name: 'Add many resumes' }).click();
+  const many = page.getByRole('dialog');
+  const nora = `Nora Folder\nnora-${unique()}@example.com\n\nSkills\nWelding, Rust`;
+  const text = (name: string, content: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(content) });
+  await many.getByLabel('Resume files').setInputFiles([text('a.txt', nora), text('b.txt', nora), text('c.txt', 'nothing to see here'), text('photo.gif', 'x')]);
+  await expect(many.getByText('1 file left out')).toBeVisible();
+  await many.getByRole('button', { name: 'Add 3 resumes' }).click();
+  await expect(many.getByText('3 of 3 resumes read, 1 with a problem')).toBeVisible();
+  await expect(many.getByText('Added', { exact: true })).toHaveCount(1);
+  await expect(many.getByText('Already there')).toHaveCount(1);
+  await expect(many.getByText('Not added')).toHaveCount(1);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/many.png` });
+  await many.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByRole('link', { name: 'Nora Folder' })).toBeVisible();
+
   await page.getByRole('button', { name: 'Import a list' }).click();
   await dialog.getByLabel('CSV file').setInputFiles({ name: 'people.csv', mimeType: 'text/csv', buffer: Buffer.from('First Name,Last Name,Email,Skills\r\nIda,"Ito, PhD",ida@example.com,Go; Rust\r\nCora,Again,cora@example.com,\r\n') });
   await dialog.getByRole('button', { name: 'Import' }).click();
