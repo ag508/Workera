@@ -89,6 +89,10 @@ export class Interview {
   @JoinColumn({ name: 'interviewerId' })
   interviewer: User;
 
+  /** Set when the candidate was reminded, or booked so late that the invitation is the reminder. */
+  @Column({ type: 'timestamptz', nullable: true })
+  remindedAt: Date;
+
   @Column({ type: 'simple-json', nullable: true })
   feedback: {
     rating?: number;

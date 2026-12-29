@@ -1,333 +1,289 @@
 import * as React from 'react';
 import { Section, Text } from '@react-email/components';
 import {
-  WorkeraLayout,
+  BodyText,
+  CodeBox,
+  CtaButton,
   DisplayHeading,
   Eyebrow,
-  Lede,
-  BodyText,
-  CtaButton,
   InfoCard,
-  CodeBox,
   KeyValue,
-  DividerRule,
+  Lede,
+  WorkeraLayout,
 } from './layout';
 
 /**
- * Each export is a `{ Component, subject, variables }` descriptor.
- * Variables are string-template placeholders like `{{userName}}` that remain
- * verbatim in the rendered HTML so Resend (or the local fallback) substitutes
- * them at send time.
+ * Every email with its own design. A template is a function of exactly the
+ * values it shows, so a missing or misspelled one does not compile, and React
+ * escapes what people typed. Optional values leave their line out.
  */
+interface Email {
+  subject: string;
+  body: React.ReactElement;
+}
 
-// {{var}} literal — React swallows `{{...}}` if we write it plainly, so wrap.
-const V = (name: string) => `{{${name}}}`;
+const Facts = ({ rows }: { rows: [string, string | undefined][] }) => (
+  <InfoCard>
+    {rows
+      .filter(([, value]) => value)
+      .map(([label, value]) => <KeyValue key={label} label={label} value={value} />)}
+  </InfoCard>
+);
 
-// ---- OTP verification ---------------------------------------------------
-export const OTP_VERIFICATION = {
-  subject: `Your Workera verification code: ${V('otpCode')}`,
-  variables: ['userName', 'otpCode', 'expiryMinutes'],
-  Component: () => (
+const Action = ({ href, children }: { href: string; children: React.ReactNode }) => (
+  <Section style={{ padding: '8px 0 16px' }}>
+    <CtaButton href={href}>{children}</CtaButton>
+  </Section>
+);
+
+export const otp = (d: { userName: string; otpCode: string; expiryMinutes: number }): Email => ({
+  subject: `Your Workera code: ${d.otpCode}`,
+  body: (
     <WorkeraLayout
-      preview={`Your Workera verification code: ${V('otpCode')}`}
-      footerNote="If you didn’t request this code, you can safely ignore this email."
+      preview={`Your Workera code: ${d.otpCode}`}
+      footerNote="If you did not ask for this code, you can ignore this email."
     >
-      <Eyebrow>Verify your email</Eyebrow>
-      <DisplayHeading>Hi {V('userName')},</DisplayHeading>
+      <Eyebrow>Your code</Eyebrow>
+      <DisplayHeading>Hi {d.userName},</DisplayHeading>
+      <Lede>Enter this code to continue. It expires in {d.expiryMinutes} minutes.</Lede>
+      <CodeBox code={d.otpCode} />
+      <BodyText>Nobody from Workera will ever ask you for this code.</BodyText>
+    </WorkeraLayout>
+  ),
+});
+
+export const invitation = (d: {
+  userName: string;
+  inviterName: string;
+  companyName: string;
+  role: string;
+  inviteUrl: string;
+  resetUrl: string;
+  days: number;
+}): Email => ({
+  subject: `${d.inviterName} invited you to ${d.companyName} on Workera`,
+  body: (
+    <WorkeraLayout preview={`Join ${d.companyName} on Workera`}>
+      <Eyebrow>Invitation</Eyebrow>
+      <DisplayHeading>Hi {d.userName},</DisplayHeading>
       <Lede>
-        Use the code below to finish signing in. It expires in {V('expiryMinutes')} minutes.
+        {d.inviterName} invited you to join <strong>{d.companyName}</strong> on Workera, where the
+        team handles its hiring. Your role is {d.role}.
       </Lede>
-      <CodeBox code={V('otpCode')} />
+      <Action href={d.inviteUrl}>Choose a password</Action>
       <BodyText>
-        Workera will never ask you for this code by phone or email. If someone asks, ignore the request.
+        The link works for {d.days} days. After that, you can ask for a code at {d.resetUrl}.
       </BodyText>
     </WorkeraLayout>
   ),
-};
+});
 
-// ---- Email verification -------------------------------------------------
-export const EMAIL_VERIFICATION = {
-  subject: 'Verify your email address — Workera',
-  variables: ['userName', 'verificationLink', 'expiryHours'],
-  Component: () => (
-    <WorkeraLayout
-      preview="Verify your email to finish creating your Workera account"
-      footerNote="Didn’t create an account? You can safely ignore this email."
-    >
-      <Eyebrow>One more step</Eyebrow>
-      <DisplayHeading>Verify your email.</DisplayHeading>
-      <Lede>Welcome to Workera, {V('userName')}. Please confirm your email address to activate your account.</Lede>
-      <Section style={{ padding: '8px 0 16px' }}>
-        <CtaButton href={V('verificationLink')}>Verify email address</CtaButton>
-      </Section>
-      <BodyText>This link expires in {V('expiryHours')} hours. If the button doesn’t work, paste this URL in your browser:</BodyText>
-      <BodyText>{V('verificationLink')}</BodyText>
+export const welcomeRecruiter = (d: { userName: string; dashboardUrl: string }): Email => ({
+  subject: 'Welcome to Workera',
+  body: (
+    <WorkeraLayout preview="Your company is set up">
+      <Eyebrow>Welcome</Eyebrow>
+      <DisplayHeading>Welcome, {d.userName}.</DisplayHeading>
+      <Lede>Your company is set up. Publish a first job, or invite your team.</Lede>
+      <Action href={d.dashboardUrl}>Open Workera</Action>
     </WorkeraLayout>
   ),
-};
+});
 
-// ---- Welcome recruiter --------------------------------------------------
-export const WELCOME_RECRUITER = {
-  subject: 'Welcome to Workera — let’s transform your hiring',
-  variables: ['userName', 'dashboardUrl'],
-  Component: () => (
-    <WorkeraLayout preview="Your Workera recruiter dashboard is ready">
-      <Eyebrow>Recruiter</Eyebrow>
-      <DisplayHeading>Welcome aboard, {V('userName')}.</DisplayHeading>
+export const welcomeCandidate = (d: { userName: string; portalUrl: string }): Email => ({
+  subject: 'Your account is ready',
+  body: (
+    <WorkeraLayout preview="Your account is ready">
+      <Eyebrow>Welcome</Eyebrow>
+      <DisplayHeading>Welcome, {d.userName}.</DisplayHeading>
       <Lede>
-        Your Workera dashboard is live. Create a requisition, post to twenty-plus job boards, and let our AI pipeline rank applicants in minutes.
+        Here you can follow your applications, answer messages and offers, and keep your resume for
+        the next application.
       </Lede>
-      <Section style={{ padding: '8px 0 16px' }}>
-        <CtaButton href={V('dashboardUrl')}>Open dashboard</CtaButton>
-      </Section>
-      <DividerRule />
-      <BodyText>
-        What you can do right away:
-      </BodyText>
-      <BodyText>
-        • Create a job requisition with AI-generated copy.
-        <br />• Post a single job to LinkedIn, Indeed, Naukri, Monster and more.
-        <br />• Let Workera shortlist applicants using NLP + RAG ranking.
-        <br />• Schedule interviews with Zoom, Teams, or Webex in one click.
-      </BodyText>
+      <Action href={d.portalUrl}>Open my account</Action>
     </WorkeraLayout>
   ),
-};
+});
 
-// ---- Welcome candidate --------------------------------------------------
-export const WELCOME_CANDIDATE = {
-  subject: 'Welcome to Workera — your career journey starts here',
-  variables: ['userName', 'portalUrl'],
-  Component: () => (
-    <WorkeraLayout preview="Your Workera candidate portal is ready">
-      <Eyebrow>Candidate</Eyebrow>
-      <DisplayHeading>Welcome, {V('userName')}.</DisplayHeading>
-      <Lede>
-        Your Workera profile is ready. Browse open roles, track applications, and let our AI match you to the right opportunities.
-      </Lede>
-      <Section style={{ padding: '8px 0 16px' }}>
-        <CtaButton href={V('portalUrl')}>Go to portal</CtaButton>
-      </Section>
-      <BodyText>
-        Upload your resume once and we’ll pre-fill every future application. Our AI parses experience, skills, and education so companies can find you faster.
-      </BodyText>
-    </WorkeraLayout>
-  ),
-};
-
-// ---- Application submitted ----------------------------------------------
-export const APPLICATION_SUBMITTED = {
-  subject: `Application received — ${V('jobTitle')} at ${V('companyName')}`,
-  variables: ['candidateName', 'jobTitle', 'companyName', 'applicationUrl'],
-  Component: () => (
+export const applicationSubmitted = (d: {
+  candidateName: string;
+  jobTitle: string;
+  companyName: string;
+  submittedDate: string;
+  trackingUrl: string;
+}): Email => ({
+  subject: `Application received: ${d.jobTitle} at ${d.companyName}`,
+  body: (
     <WorkeraLayout preview="We received your application">
       <Eyebrow>Application received</Eyebrow>
-      <DisplayHeading>Thanks, {V('candidateName')}.</DisplayHeading>
+      <DisplayHeading>Thanks, {d.candidateName}.</DisplayHeading>
       <Lede>
-        We have your application for <strong>{V('jobTitle')}</strong> at <strong>{V('companyName')}</strong>. Our team will review your profile and get back to you soon.
+        {d.companyName} has your application for <strong>{d.jobTitle}</strong> and will write to you
+        when there is news.
       </Lede>
-      <InfoCard>
-        <KeyValue label="Position" value={V('jobTitle')} />
-        <KeyValue label="Company" value={V('companyName')} />
-      </InfoCard>
-      <Section style={{ padding: '8px 0' }}>
-        <CtaButton href={V('applicationUrl')}>Track your application</CtaButton>
-      </Section>
+      <Facts rows={[['Position', d.jobTitle], ['Company', d.companyName], ['Received', d.submittedDate]]} />
+      <Action href={d.trackingUrl}>Follow your application</Action>
     </WorkeraLayout>
   ),
-};
+});
 
-// ---- Application status update ------------------------------------------
-export const APPLICATION_STATUS_UPDATE = {
-  subject: `Update on your application — ${V('jobTitle')}`,
-  variables: ['candidateName', 'jobTitle', 'companyName', 'status', 'message', 'applicationUrl'],
-  Component: () => (
-    <WorkeraLayout preview="An update on your application">
-      <Eyebrow>Status update</Eyebrow>
-      <DisplayHeading>Hi {V('candidateName')},</DisplayHeading>
-      <Lede>
-        We have an update on your application for <strong>{V('jobTitle')}</strong> at <strong>{V('companyName')}</strong>.
-      </Lede>
-      <InfoCard>
-        <KeyValue label="Status" value={V('status')} />
-      </InfoCard>
-      <BodyText>{V('message')}</BodyText>
-      <Section style={{ padding: '8px 0' }}>
-        <CtaButton href={V('applicationUrl')}>View details</CtaButton>
-      </Section>
+export const applicationStatusUpdate = (d: {
+  candidateName: string;
+  jobTitle: string;
+  companyName: string;
+  status: string;
+  message: string;
+  trackingUrl: string;
+}): Email => ({
+  subject: `News about your application: ${d.jobTitle}`,
+  body: (
+    <WorkeraLayout preview={`News about your application at ${d.companyName}`}>
+      <Eyebrow>Your application</Eyebrow>
+      <DisplayHeading>Hi {d.candidateName},</DisplayHeading>
+      <Lede>{d.message}</Lede>
+      <Facts rows={[['Position', d.jobTitle], ['Company', d.companyName], ['Status', d.status]]} />
+      <Action href={d.trackingUrl}>See your application</Action>
     </WorkeraLayout>
   ),
-};
+});
 
-// ---- Interview scheduled ------------------------------------------------
-export const INTERVIEW_SCHEDULED = {
-  subject: `Interview scheduled — ${V('jobTitle')} at ${V('companyName')}`,
-  variables: [
-    'candidateName',
-    'jobTitle',
-    'companyName',
-    'interviewType',
-    'interviewDate',
-    'interviewTime',
-    'interviewDuration',
-    'meetingLink',
-    'location',
-    'interviewerName',
-  ],
-  Component: () => (
-    <WorkeraLayout preview="Your interview is scheduled">
-      <Eyebrow>Interview scheduled</Eyebrow>
-      <DisplayHeading>You’re on the calendar, {V('candidateName')}.</DisplayHeading>
+interface InterviewEmail {
+  candidateName: string;
+  jobTitle: string;
+  companyName: string;
+  interviewDate: string;
+  interviewTime: string;
+  interviewType: string;
+  duration: number;
+  interviewer?: string;
+  meetingLink?: string;
+  location?: string;
+  /** Someone reads the answers to this email. */
+  canReply: boolean;
+}
+
+const interviewFacts = (d: InterviewEmail): [string, string | undefined][] => [
+  ['Date', d.interviewDate],
+  ['Time', d.interviewTime],
+  ['Length', `${d.duration} minutes`],
+  ['Kind', d.interviewType],
+  ['With', d.interviewer],
+  ['Where', d.location],
+];
+
+export const interviewScheduled = (d: InterviewEmail & { changed: boolean }): Email => ({
+  subject: `${d.changed ? 'Interview changed' : 'Interview'}: ${d.jobTitle} at ${d.companyName}`,
+  body: (
+    <WorkeraLayout preview={`${d.interviewDate}, ${d.interviewTime}`}>
+      <Eyebrow>{d.changed ? 'Interview changed' : 'Interview'}</Eyebrow>
+      <DisplayHeading>Hi {d.candidateName},</DisplayHeading>
       <Lede>
-        The <strong>{V('companyName')}</strong> team is excited to meet you about the <strong>{V('jobTitle')}</strong> role.
+        {d.changed
+          ? `Your interview with ${d.companyName} has new details. These are the ones that count.`
+          : `${d.companyName} would like to talk with you about the position ${d.jobTitle}.`}
       </Lede>
-      <InfoCard>
-        <KeyValue label="Date" value={V('interviewDate')} />
-        <KeyValue label="Time" value={V('interviewTime')} />
-        <KeyValue label="Duration" value={`${V('interviewDuration')} minutes`} />
-        <KeyValue label="Format" value={V('interviewType')} />
-        <KeyValue label="Interviewer" value={V('interviewerName')} />
-        <KeyValue label="Location" value={V('location')} />
-      </InfoCard>
-      <Section style={{ padding: '8px 0' }}>
-        <CtaButton href={V('meetingLink')}>Join meeting</CtaButton>
-      </Section>
-      <BodyText>
-        If you need to reschedule, reply to this email. We recommend joining 2–3 minutes early to check audio and video.
-      </BodyText>
+      <Facts rows={interviewFacts(d)} />
+      {d.meetingLink && <Action href={d.meetingLink}>Join the meeting</Action>}
+      {d.canReply && <BodyText>If the time does not suit you, just answer this email.</BodyText>}
     </WorkeraLayout>
   ),
-};
+});
 
-// ---- Interview reminder -------------------------------------------------
-export const INTERVIEW_REMINDER = {
-  subject: `Reminder: interview tomorrow — ${V('jobTitle')}`,
-  variables: [
-    'candidateName',
-    'jobTitle',
-    'companyName',
-    'interviewDate',
-    'interviewTime',
-    'meetingLink',
-  ],
-  Component: () => (
-    <WorkeraLayout preview="Your Workera interview is tomorrow">
+export const interviewReminder = (d: InterviewEmail): Email => ({
+  subject: `Reminder: interview at ${d.companyName}, ${d.interviewDate}`,
+  body: (
+    <WorkeraLayout preview={`${d.interviewDate}, ${d.interviewTime}`}>
       <Eyebrow>Reminder</Eyebrow>
-      <DisplayHeading>Ready for tomorrow, {V('candidateName')}?</DisplayHeading>
+      <DisplayHeading>Hi {d.candidateName},</DisplayHeading>
       <Lede>
-        Your interview with <strong>{V('companyName')}</strong> for <strong>{V('jobTitle')}</strong> is coming up.
+        Your interview with {d.companyName} for the position {d.jobTitle} is coming up.
       </Lede>
-      <InfoCard>
-        <KeyValue label="Date" value={V('interviewDate')} />
-        <KeyValue label="Time" value={V('interviewTime')} />
-      </InfoCard>
-      <Section style={{ padding: '8px 0' }}>
-        <CtaButton href={V('meetingLink')}>Join meeting</CtaButton>
-      </Section>
-      <BodyText>
-        A few quick tips: review the job description, prepare two or three questions for the team, and join a few minutes early.
-      </BodyText>
+      <Facts rows={interviewFacts(d)} />
+      {d.meetingLink && <Action href={d.meetingLink}>Join the meeting</Action>}
+      {d.canReply && <BodyText>If something came up, just answer this email.</BodyText>}
     </WorkeraLayout>
   ),
-};
+});
 
-// ---- New message --------------------------------------------------------
-export const NEW_MESSAGE = {
-  subject: `New message from ${V('senderName')} — ${V('companyName')}`,
-  variables: ['recipientName', 'senderName', 'companyName', 'sentAt', 'messagePreview', 'messageUrl'],
-  Component: () => (
-    <WorkeraLayout preview={`${V('senderName')} sent you a message on Workera`}>
+export const newMessage = (d: {
+  recipientName: string;
+  senderName: string;
+  companyName: string;
+  sentAt: string;
+  messagePreview: string;
+  messageUrl: string;
+}): Email => ({
+  subject: `New message from ${d.senderName}, ${d.companyName}`,
+  body: (
+    <WorkeraLayout preview={`${d.senderName} wrote to you`}>
       <Eyebrow>New message</Eyebrow>
-      <DisplayHeading>Hi {V('recipientName')},</DisplayHeading>
-      <Lede>
-        <strong>{V('senderName')}</strong> from <strong>{V('companyName')}</strong> just sent you a message.
-      </Lede>
+      <DisplayHeading>Hi {d.recipientName},</DisplayHeading>
+      <Lede>{d.senderName} wrote to you.</Lede>
       <InfoCard>
-        <Text style={{ fontSize: 12, color: '#8A8A8A', margin: '0 0 6px 0', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-          {V('sentAt')}
-        </Text>
-        <Text style={{ fontSize: 15, lineHeight: '1.65', color: '#1A1A1A', margin: 0 }}>
-          “{V('messagePreview')}”
+        <Text style={{ fontSize: 12, color: '#8A8A8A', margin: '0 0 6px 0' }}>{d.sentAt}</Text>
+        <Text style={{ fontSize: 15, lineHeight: '1.65', margin: 0, whiteSpace: 'pre-line' }}>
+          {d.messagePreview}
         </Text>
       </InfoCard>
-      <Section style={{ padding: '8px 0' }}>
-        <CtaButton href={V('messageUrl')}>Read message</CtaButton>
-      </Section>
+      <Action href={d.messageUrl}>Read and answer</Action>
+      <BodyText>If you answer this email instead, it goes straight to {d.senderName}.</BodyText>
     </WorkeraLayout>
   ),
-};
+});
 
-// ---- Password reset -----------------------------------------------------
-export const PASSWORD_RESET = {
-  subject: 'Reset your Workera password',
-  variables: ['userName', 'resetLink', 'expiryHours'],
-  Component: () => (
+export const passwordReset = (d: { userName: string; resetLink: string; expiryHours: number }): Email => ({
+  subject: 'Set a new password',
+  body: (
     <WorkeraLayout
-      preview="Reset your Workera password"
-      footerNote="If you didn’t ask to reset your password, you can safely ignore this email — your account is still secure."
+      preview="Set a new password"
+      footerNote="If you did not ask for this, you can ignore this email. Your password stays the same."
     >
-      <Eyebrow>Security</Eyebrow>
-      <DisplayHeading>Reset your password.</DisplayHeading>
-      <Lede>Hi {V('userName')}, tap the button below to choose a new password.</Lede>
-      <Section style={{ padding: '8px 0 16px' }}>
-        <CtaButton href={V('resetLink')}>Reset password</CtaButton>
-      </Section>
+      <Eyebrow>Password</Eyebrow>
+      <DisplayHeading>Hi {d.userName},</DisplayHeading>
+      <Lede>choose a new password with this button.</Lede>
+      <Action href={d.resetLink}>Set a new password</Action>
       <BodyText>
-        This link expires in {V('expiryHours')} hours. For your security, never share this email with anyone.
+        The link works for {d.expiryHours === 1 ? 'one hour' : `${d.expiryHours} hours`}.
       </BodyText>
     </WorkeraLayout>
   ),
-};
+});
 
-// ---- Offer letter -------------------------------------------------------
-export const OFFER_LETTER = {
-  subject: `Congratulations — job offer from ${V('companyName')}`,
-  variables: [
-    'candidateName',
-    'jobTitle',
-    'companyName',
-    'startDate',
-    'salary',
-    'offerUrl',
-    'expiryDate',
-  ],
-  Component: () => (
-    <WorkeraLayout preview={`You have an offer from ${V('companyName')}`}>
-      <Eyebrow>Offer extended</Eyebrow>
-      <DisplayHeading>Congratulations, {V('candidateName')}.</DisplayHeading>
+export const offerLetter = (d: {
+  candidateName: string;
+  jobTitle: string;
+  companyName: string;
+  compensation: string;
+  startDate: string;
+  employmentType: string;
+  location?: string;
+  benefits?: string;
+  responseDeadline: string;
+  offerUrl: string;
+}): Email => ({
+  subject: `Your offer from ${d.companyName}`,
+  body: (
+    <WorkeraLayout preview={`An offer for ${d.jobTitle}`}>
+      <Eyebrow>Offer</Eyebrow>
+      <DisplayHeading>Congratulations, {d.candidateName}.</DisplayHeading>
       <Lede>
-        We are delighted to offer you the role of <strong>{V('jobTitle')}</strong> at <strong>{V('companyName')}</strong>. We think you will do great work here.
+        {d.companyName} would like you to join as <strong>{d.jobTitle}</strong>.
       </Lede>
-      <InfoCard>
-        <KeyValue label="Role" value={V('jobTitle')} />
-        <KeyValue label="Start date" value={V('startDate')} />
-        <KeyValue label="Compensation" value={V('salary')} />
-        <KeyValue label="Respond by" value={V('expiryDate')} />
-      </InfoCard>
-      <Section style={{ padding: '8px 0' }}>
-        <CtaButton href={V('offerUrl')}>Review & sign offer</CtaButton>
-      </Section>
+      <Facts
+        rows={[
+          ['Pay', d.compensation],
+          ['Start', d.startDate],
+          ['Contract', d.employmentType],
+          ['Location', d.location],
+          ['Benefits', d.benefits],
+          ['Answer by', d.responseDeadline],
+        ]}
+      />
+      <Action href={d.offerUrl}>Read and answer the offer</Action>
       <BodyText>
-        Take your time to read the full details in the portal. If anything needs clarifying, reply to this email and we will walk you through it.
+        Sign in with this email address, or create an account with it, to accept or decline. For
+        questions, just answer this email.
       </BodyText>
     </WorkeraLayout>
   ),
-};
-
-// ---- Registry -----------------------------------------------------------
-
-export const REACT_EMAIL_TEMPLATES = {
-  OTP_VERIFICATION,
-  EMAIL_VERIFICATION,
-  WELCOME_RECRUITER,
-  WELCOME_CANDIDATE,
-  APPLICATION_SUBMITTED,
-  APPLICATION_STATUS_UPDATE,
-  INTERVIEW_SCHEDULED,
-  INTERVIEW_REMINDER,
-  NEW_MESSAGE,
-  PASSWORD_RESET,
-  OFFER_LETTER,
-};
-
-export type ReactTemplateId = keyof typeof REACT_EMAIL_TEMPLATES;
+});

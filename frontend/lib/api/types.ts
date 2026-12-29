@@ -64,6 +64,51 @@ export interface Job extends JobFields {
   applicantCount?: number;
 }
 
+export interface PublicJob extends Job {
+  place: { city?: string; state?: string; country?: string };
+}
+
+export interface JobBoard {
+  id: string;
+  name: string;
+  via: 'api' | 'page' | 'feed' | 'hand';
+  needs: 'nothing' | 'registration' | 'approval' | 'account';
+  contact?: string;
+  on: boolean;
+  auto: boolean;
+  channel: string | null;
+  companyId: string | null;
+  hasToken: boolean;
+  feedUrl: string | null;
+  openedAt: string | null;
+}
+export interface JobBoardOverview { country: string | null; reachable: boolean; boards: JobBoard[] }
+export interface JobOnBoard {
+  board: string;
+  name: string;
+  via: JobBoard['via'];
+  chosen: boolean;
+  stillThere: boolean;
+  status: 'working' | 'listed' | 'live' | 'failed' | 'removed' | null;
+  error: string | null;
+  retryAt: string | null;
+  url: string | null;
+  updatedAt: string | null;
+  openedAt: string | null;
+}
+export interface Mailbox { on: boolean; host: string; user: string; checkedAt: string | null; error: string | null }
+export interface WaitingApplication {
+  id: string;
+  board: string;
+  boardName: string | null;
+  reason: string;
+  subject: string | null;
+  person: { firstName?: string; lastName?: string; email?: string; phone?: string } | null;
+  jobId: string | null;
+  fileUrl: string | null;
+  createdAt: string;
+}
+
 export type Stage = 'applied' | 'screening' | 'shortlisted' | 'interview' | 'offer' | 'hired';
 export type ApplicationStatus = Stage | 'rejected' | 'withdrawn';
 

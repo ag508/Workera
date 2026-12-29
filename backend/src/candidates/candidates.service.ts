@@ -1,3 +1,5 @@
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import {
   BadRequestException,
   ConflictException,
@@ -15,7 +17,7 @@ import { AuthUser } from '../auth/decorators/current-user.decorator';
 import { Candidate, Job, Resume } from '../database/entities';
 import { ActivityType } from '../database/entities/activity-feed.entity';
 import { WorkeraEmailService } from '../email/workera-email.service';
-import { FilesService, ResumeFile, ResumeUploadDto } from '../files/files.service';
+import { FilesService, hasText, ResumeFile, ResumeUploadDto } from '../files/files.service';
 import { GDPRService } from '../gdpr/gdpr.service';
 import { AIResumeParserService, jobCriteria } from './ai-resume-parser.service';
 import {
@@ -36,6 +38,12 @@ const COLUMNS = [
   'portfolio',
 ] as const;
 const PROFILE = ['summary', 'experience', 'education', 'certifications', 'projects'] as const;
+
+const ROW_PROBLEM: Record<string, string> = {
+  email: 'the email address is missing or not valid',
+  firstName: 'the name is missing',
+  lastName: 'the last name is missing',
+};
 
 @Injectable()
 export class CandidatesService {
@@ -66,7 +74,11 @@ export class CandidatesService {
     const file = await this.files.readResume(upload);
     const { personalInfo } = await this.parser.parseResumeWithAI(file.text);
     if (!personalInfo.email) {
-      throw new BadRequestException('No email address found in this resume. Add the candidate by hand.');
+      throw new BadRequestException(
+        hasText(file.text)
+          ? 'No email address found in this resume. Add the candidate by hand.'
+          : 'This file has no text to read, perhaps because it is a scan. Add the candidate by hand and attach the file there.',
+      );
     }
     await this.requireNew(personalInfo.email, actor.tenantId);
     const candidate = await this.candidates.save(
@@ -153,7 +165,7 @@ export class CandidatesService {
     }
     if (dto.searchTerm) {
       query.andWhere(
-        `(candidate.firstName || ' ' || candidate.lastName || ' ' || candidate.email) ILIKE :term`,
+        `(candidate.firstName || ' ' || candidate.lastName || ' ' || candidate.email || ' ' || COALESCE(candidate.skills, '')) ILIKE :term`,
         { term: `%${dto.searchTerm}%` },
       );
     }
@@ -208,9 +220,18 @@ export class CandidatesService {
 
   // ---- Many at once -----------------------------------------------------------------
 
-  async bulkImport(rows: ImportCandidateDto[], actor: AuthUser) {
+  /** Row by row, so that one bad line does not stop the others. */
+  async bulkImport(rows: object[], actor: AuthUser) {
     const errors: string[] = [];
-    for (const row of rows) {
+    for (const [index, given] of rows.entries()) {
+      const row = plainToInstance(ImportCandidateDto, given);
+      const problems = await validate(row, { whitelist: true });
+      if (problems.length) {
+        const name = `${row.firstName || ''} ${row.lastName || ''}`.trim() || row.email;
+        // As a spreadsheet counts: the first row holds the names of the columns.
+        errors.push(`Row ${index + 2}${name ? ` (${name})` : ''}: ${problems.map((p) => ROW_PROBLEM[p.property] || `check "${p.property}"`).join(', ')}`);
+        continue;
+      }
       try {
         await this.requireNew(row.email, actor.tenantId);
         await this.candidates.save(

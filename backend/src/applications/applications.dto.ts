@@ -4,6 +4,7 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsISO8601,
   IsNotEmpty,
@@ -20,6 +21,9 @@ export class ListApplicationsDto {
   @IsOptional() @IsUUID() candidateId?: string;
   @IsOptional() @IsEnum(ApplicationStatus) status?: ApplicationStatus;
   @IsOptional() @IsString() search?: string;
+  /** Where the person came from, such as `linkedin`. */
+  @IsOptional() @IsString() source?: string;
+  @IsOptional() @IsIn(['newest', 'match']) sort?: 'newest' | 'match';
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
 }

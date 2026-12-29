@@ -8,7 +8,6 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
-  Query,
 } from '@nestjs/common';
 import { JobsService } from './jobs.service';
 import { AiService } from '../ai/ai.service';
@@ -89,8 +88,8 @@ export class JobsController {
   @AnyRole()
   @Post(':id/applicants/ai-search')
   async aiSearchApplicants(
-    @Param('id') id: string,
-    @Query('tenantId') tenantId: string,
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body()
     body: {
       filters?: ApplicantFilters;
@@ -99,8 +98,7 @@ export class JobsController {
       preFilterMax?: number;
     },
   ) {
-    const tid = tenantId;
-    const result = await this.applicantSearch.search(tid, id, body || {});
+    const result = await this.applicantSearch.search(user.tenantId, id, body || {});
     return { success: true, data: result };
   }
 }

@@ -13,7 +13,8 @@ export const site = {
   company: (slug: string) => request<T.Company>(`${base}/company/${encodeURIComponent(slug)}`),
   jobs: (tenantId: string, query: { keywords?: string; location?: string } = {}) =>
     request<{ jobs: T.Job[]; total: number }>(`${base}/jobs`, { query: { tenantId, limit: 100, ...query } }),
-  job: (id: string) => request<T.Job>(`${base}/jobs/${id}`),
+  job: (id: string) => request<T.PublicJob>(`${base}/jobs/${id}`),
+  sitemap: () => request<{ company: string; id: string; changed: string }[]>('/job-boards/sitemap'),
   jobForm: (jobId: string) => request<T.PublicForm>(`${base}/jobs/${jobId}/form`),
   form: (slug: string) => request<T.PublicForm>(`/integrations/forms/slug/${encodeURIComponent(slug)}`),
   submit: (body: { slug: string; data: object; coverLetter?: string; resume?: Upload; source?: string }) =>
@@ -26,6 +27,8 @@ export const site = {
 export interface ParsedResume {
   personalInfo?: { firstName?: string; lastName?: string; email?: string; phone?: string; location?: string; linkedinUrl?: string };
   totalYearsOfExperience?: number;
+  /** Without text in the file, nothing could be filled in. */
+  readable: boolean;
 }
 
 /** Everything a signed-in candidate can do. */
@@ -41,7 +44,7 @@ export const portal = {
     me: () => get<T.CandidateAccount>('/profile'),
     update: (body: object) => request<T.CandidateAccount>(`${base}/profile`, { as, method: 'PATCH', body }),
     changePassword: (body: object) => post('/change-password', body),
-    importResume: (resume: Upload) => post('/resume/import', { resume }),
+    importResume: (resume: Upload) => post<ParsedResume>('/resume/import', { resume }),
     resume: (resumeUrl: string) => download(base + resumeUrl, as, 'resume'),
     exportData: () => request<object>('/gdpr/me/export', { as }),
     erase: () => request('/gdpr/me', { as, method: 'DELETE' }),

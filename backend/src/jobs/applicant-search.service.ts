@@ -181,7 +181,7 @@ export class ApplicantSearchService {
         }>(
           'You are a recruitment AI. Return ONLY valid JSON, no prose.',
           prompt,
-          { temperature: 0.2, maxTokens: 3000 },
+          { temperature: 0.2, maxTokens: 8000 },
         );
 
         const byIdx = new Map<number, { score: number; reasoning: string; strengths?: string[]; gaps?: string[] }>();

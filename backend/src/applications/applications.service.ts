@@ -54,8 +54,18 @@ const SUBMISSION_STATUS: Record<ApplicationStatus, SubmissionStatus> = {
   [ApplicationStatus.WITHDRAWN]: SubmissionStatus.DECLINED,
 };
 
-const portalUrl = () =>
-  `${process.env.FRONTEND_URL || 'http://localhost:3000'}/portal/applications`;
+/** What a new stage means to the candidate. */
+const NEWS: Record<ApplicationStatus, { status: string; message: string }> = {
+  [ApplicationStatus.APPLIED]: { status: 'Received', message: 'Your application is back at the start of the process.' },
+  [ApplicationStatus.SCREENING]: { status: 'In review', message: 'Someone is now reading your application.' },
+  [ApplicationStatus.SHORTLISTED]: { status: 'Shortlisted', message: 'Good news: you are on the shortlist.' },
+  [ApplicationStatus.INTERVIEW]: { status: 'Interview', message: 'Good news: the team would like to interview you. The time follows separately.' },
+  [ApplicationStatus.OFFER]: { status: 'Offer', message: 'Good news: the team is preparing an offer for you.' },
+  [ApplicationStatus.HIRED]: { status: 'Hired', message: 'Welcome to the team! You will hear about the next steps soon.' },
+  [ApplicationStatus.REJECTED]: { status: 'Not selected', message: 'Thank you for your time and interest. The team decided to go on with other applicants this time.' },
+  [ApplicationStatus.WITHDRAWN]: { status: 'Withdrawn', message: 'Your application is withdrawn.' },
+};
+
 const longDate = (value: string | Date) =>
   new Date(value).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
 
@@ -144,9 +154,8 @@ export class ApplicationsService {
         candidateName: name,
         jobTitle: job.title,
         companyName: await this.companyName(job),
-        applicationId: application.id,
         submittedDate: longDate(new Date()),
-        trackingUrl: portalUrl(),
+        trackingUrl: await this.portalUrl(job),
       });
     });
 
@@ -220,14 +229,16 @@ export class ApplicationsService {
     if (filters.jobId) query.andWhere('job.id = :jobId', filters);
     if (filters.candidateId) query.andWhere('candidate.id = :candidateId', filters);
     if (filters.status) query.andWhere('application.status = :status', filters);
+    if (filters.source) query.andWhere('application.source = :source', filters);
     if (filters.search) {
       query.andWhere(
         `(candidate.firstName || ' ' || candidate.lastName || ' ' || candidate.email) ILIKE :search`,
         { search: `%${filters.search}%` },
       );
     }
+    if (filters.sort === 'match') query.orderBy('application.matchScore', 'DESC', 'NULLS LAST');
     const [data, total] = await query
-      .orderBy('application.createdAt', 'DESC')
+      .addOrderBy('application.createdAt', 'DESC')
       .skip((page - 1) * limit)
       .take(limit)
       .getManyAndCount();
@@ -315,10 +326,8 @@ export class ApplicationsService {
           candidateName: name,
           jobTitle: job.title,
           companyName: await this.companyName(job),
-          previousStatus: previous,
-          newStatus: status,
-          updateDate: longDate(new Date()),
-          trackingUrl: portalUrl(),
+          ...NEWS[status],
+          trackingUrl: await this.portalUrl(job),
         });
       }
     });
@@ -372,17 +381,14 @@ export class ApplicationsService {
         candidateName: `${candidate.firstName} ${candidate.lastName}`.trim(),
         jobTitle: job.title,
         companyName: await this.companyName(job),
-        department: job.department || '',
         startDate: longDate(dto.startDate),
         compensation: dto.compensation,
-        employmentType: job.employmentType.replace('_', ' '),
+        employmentType: (job.employmentType || '').replace('_', ' '),
         location: job.location,
         benefits: dto.benefits,
         responseDeadline: longDate(dto.responseDeadline),
-        offerUrl: portalUrl(),
-        senderName: actor.email,
-        senderEmail: actor.email,
-      });
+        offerUrl: await this.portalUrl(job),
+      }, actor.email);
     });
     return this.get(id, tenantId);
   }
@@ -456,6 +462,17 @@ export class ApplicationsService {
       accept ? 'Offer accepted' : 'Offer declined',
       `${accept ? 'accepted' : 'declined'} the offer for`,
     );
+    if (offer.sentBy) {
+      const { firstName, lastName } = application.candidate;
+      await this.tell('answer to the offer', () =>
+        this.email.sendNotice(offer.sentBy, {
+          title: `${accept ? 'Offer accepted' : 'Offer declined'}: ${firstName} ${lastName}`,
+          body: `${firstName} ${lastName} ${accept ? 'accepted' : 'declined'} the offer for ${job.title}.`,
+          path: `/dashboard/applications/${id}`,
+          action: 'Open application',
+        }),
+      );
+    }
   }
 
   private async ownedBy(candidateUserId: string): Promise<Application[]> {
@@ -492,6 +509,13 @@ export class ApplicationsService {
     if (job.company) return job.company;
     const tenant = await this.dataSource.manager.findOneBy(Tenant, { id: job.tenantId });
     return tenant?.name || 'Workera';
+  }
+
+  /** The candidate's applications at this company; asks to sign in first when needed. */
+  private async portalUrl({ tenantId }: Job): Promise<string> {
+    const tenant = await this.dataSource.manager.findOneBy(Tenant, { id: tenantId });
+    const base = process.env.FRONTEND_URL || 'http://localhost:3000';
+    return `${base}/portal/applications?company=${encodeURIComponent(tenant?.domain || '')}`;
   }
 
   private tellTeam({ id, candidate, job }: Application, title: string, did: string) {

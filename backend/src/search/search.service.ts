@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { DataSource, ILike } from 'typeorm';
-import { NvidiaNimService } from '../ai/nvidia-nim.service';
+import { EmbeddingService } from '../ai/embedding.service';
 import { CandidateEmbedding } from '../database/entities/candidate-embedding.entity';
 import { Candidate } from '../database/entities/candidate.entity';
 import { Job } from '../database/entities/job.entity';
@@ -50,7 +50,7 @@ export class SearchService {
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly nim: NvidiaNimService,
+    private readonly embedding: EmbeddingService,
   ) {}
 
   async candidates(tenantId: string, query: string, limit = 20) {
@@ -144,18 +144,18 @@ export class SearchService {
 
   /** Similarity per candidate, or null when no AI is available. */
   private async similarity(tenantId: string, query: string, entries: Entry[]) {
-    if (!this.nim.isEnabled() || !entries.length) return null;
+    if (!this.embedding.isEnabled() || !entries.length) return null;
     const vectors = this.dataSource.getRepository(CandidateEmbedding);
     try {
       const stored = new Map((await vectors.findBy({ tenantId })).map((v) => [v.candidateId, v]));
       const hash = (text: string) =>
-        createHash('sha256').update(`${this.nim.embeddingModelName}\n${text}`).digest('hex');
+        createHash('sha256').update(`${this.embedding.model}\n${text}`).digest('hex');
       const stale = entries
         .filter((e) => stored.get(e.candidate.id)?.hash !== hash(e.text))
         .slice(0, MAX_NEW_VECTORS);
       for (let i = 0; i < stale.length; i += BATCH) {
         const batch = stale.slice(i, i + BATCH);
-        const embedded = await this.nim.embed(batch.map((e) => e.text), 'passage');
+        const embedded = await this.embedding.embed(batch.map((e) => e.text), 'passage');
         const saved = await vectors.save(
           batch.map((e, n) => ({
             candidateId: e.candidate.id,
@@ -166,7 +166,7 @@ export class SearchService {
         );
         saved.forEach((v) => stored.set(v.candidateId, v as CandidateEmbedding));
       }
-      const [target] = await this.nim.embed([query], 'query');
+      const [target] = await this.embedding.embed([query], 'query');
       return new Map(
         entries
           .filter((e) => stored.get(e.candidate.id)?.vector.length === target.length)

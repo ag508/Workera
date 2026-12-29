@@ -8,7 +8,7 @@ import { ApplicationStatus } from '../database/entities/application.entity';
 import { CandidateUser } from '../database/entities/candidate-user.entity';
 import { ApplicationsService } from '../applications/applications.service';
 import { AuthUser } from '../auth/decorators/current-user.decorator';
-import { ResumeUploadDto } from '../files/files.service';
+import { FilesService, ResumeUploadDto } from '../files/files.service';
 import { ApplyDto } from './candidate-portal.dto';
 
 export interface CreateFormDto {
@@ -49,6 +49,7 @@ export class RecruitmentFormsService {
     @InjectRepository(Job)
     private jobRepository: Repository<Job>,
     private applications: ApplicationsService,
+    private files: FilesService,
   ) {}
 
   /**
@@ -149,7 +150,25 @@ export class RecruitmentFormsService {
     const current =
       job.applicationFormId &&
       (await this.formRepository.findOneBy({ id: job.applicationFormId, isActive: true }));
-    return current || this.createFormForJob(job.tenantId, job.id);
+    if (current) return current;
+    // Two people may open the page for the first time at the same moment.
+    const running = this.creating.get(job.id) || this.createOnce(job);
+    this.creating.set(job.id, running);
+    return running.finally(() => this.creating.delete(job.id));
+  }
+
+  private readonly creating = new Map<string, Promise<ApplicationForm>>();
+
+  private async createOnce(job: Job): Promise<ApplicationForm> {
+    try {
+      return await this.createFormForJob(job.tenantId, job.id);
+    } catch (error) {
+      // Another server was faster, with this form or with the company template it copies.
+      if (error.code !== '23505') throw error;
+      const { applicationFormId } = await this.jobRepository.findOneByOrFail({ id: job.id });
+      const made = applicationFormId && (await this.formRepository.findOneBy({ id: applicationFormId }));
+      return made || this.createFormForJob(job.tenantId, job.id);
+    }
   }
 
   async requireForm(id: string, tenantId: string): Promise<ApplicationForm> {
@@ -224,6 +243,13 @@ export class RecruitmentFormsService {
     this.logger.log(`Deactivated form: ${formId}`);
   }
 
+  /** Applying signed in without a file sends the resume from the profile. */
+  private async profileResume({ id, tenantId, resumeUrl }: CandidateUser) {
+    const fileId = resumeUrl?.match(/^\/files\/([\w-]+)$/)?.[1];
+    const file = fileId && (await this.files.open(fileId, { tenantId, candidateUserId: id }).catch(() => null));
+    return file && { fileName: file.name, contentBase64: file.content.toString('base64') };
+  }
+
   /** One path for every applicant, from the public link or the portal. */
   async submitForm(input: FormSubmissionInput) {
     const form = await this.findOpen(input.slug);
@@ -237,7 +263,8 @@ export class RecruitmentFormsService {
       throw new UnauthorizedException('Sign in to apply for this position');
     }
 
-    const data = this.validateAnswers(form.fields, input.data, !!input.resume);
+    const resume = input.resume || (account && form.settings?.collectResume !== false && (await this.profileResume(account)));
+    const data = this.validateAnswers(form.fields, input.data, !!resume);
     const person = this.personFrom(form.fields, data);
     // A signed-in candidate applies as themselves, whatever the form says.
     if (account) person.email = account.email;
@@ -250,7 +277,7 @@ export class RecruitmentFormsService {
         person: person as typeof person & { email: string },
         answers: data,
         coverLetter: input.coverLetter,
-        resume: input.resume,
+        resume,
         candidateUserId: account?.id,
         source: input.source?.toLowerCase(),
       });

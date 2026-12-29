@@ -48,11 +48,20 @@ export class Message {
   @Column({ default: true })
   unread: boolean;
 
-  @Column({ default: false })
-  starred: boolean;
+  // On the first message of a thread: the email addresses of those who did this.
+  // Each of the two people arranges their own inbox.
+  @Column({ type: 'text', array: true, default: () => "'{}'", select: false })
+  starredBy: string[];
 
-  @Column({ default: false })
-  archived: boolean;
+  @Column({ type: 'text', array: true, default: () => "'{}'", select: false })
+  archivedBy: string[];
+
+  @Column({ type: 'text', array: true, default: () => "'{}'", select: false })
+  deletedBy: string[];
+
+  /** As seen by the person asking; not stored. */
+  starred?: boolean;
+  archived?: boolean;
 
   @Column({ nullable: true })
   candidateId: string;

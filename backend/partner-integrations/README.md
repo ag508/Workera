@@ -10,8 +10,9 @@ database import. They are **not compiled and not part of the running app**, beca
   `ApplicationsService`, which handles duplicates, history, headcount and emails.
 - Database import connected to any host a user typed in, from inside your network.
 
-What works today instead: the public job feed (`GET /integrations/jobs/feed/:company`),
-tracked apply links (`?source=linkedin`), and CSV import (`POST /candidates/bulk/import`).
+What replaced them is in `src/job-boards`: posting to Telegram, a feed per board, Google for
+Jobs, and one intake for applications from boards and mailboxes. There is also CSV import
+(`POST /candidates/bulk/import`).
 
-To bring one back: get the partner credentials, move the file to `src/integrations`,
-send its results through `ApplicationsService`, and add it to `IntegrationsModule`.
+To add a board with partner credentials: describe it in `src/job-boards/boards.ts`, post to it
+in `publishers.service.ts`, and hand its applications to `InboundService.receive`.

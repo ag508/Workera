@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Brackets, IsNull, Repository } from 'typeorm';
+import { Brackets, Repository } from 'typeorm';
 import { AuthUser } from '../auth/decorators/current-user.decorator';
 import { CandidateUser } from '../database/entities/candidate-user.entity';
 import { Candidate } from '../database/entities/candidate.entity';
@@ -83,16 +83,18 @@ export class MessagesService {
     const { unread, starred, archived = false, search, limit = 50, offset = 0 } = filters;
     const query = this.messages
       .createQueryBuilder('message')
+      .addSelect(['message.starredBy', 'message.archivedBy', 'message.deletedBy'])
       .leftJoinAndSelect('message.replies', 'reply')
       .where('message.tenantId = :tenantId and message.parentId IS NULL', { tenantId })
       .andWhere('(message.recipientEmail = :email OR message.senderEmail = :email)', { email })
-      .andWhere('message.archived = :archived', { archived });
+      .andWhere('NOT (:email = ANY(message.deletedBy))')
+      .andWhere(`${archived ? '' : 'NOT '}(:email = ANY(message.archivedBy))`);
 
     if (unread !== undefined) {
       const mineUnread = `EXISTS (SELECT 1 FROM messages m WHERE (m.id = message.id OR m."parentId" = message.id) AND m."recipientEmail" = :email AND m.unread)`;
       query.andWhere(unread ? mineUnread : `NOT ${mineUnread}`);
     }
-    if (starred !== undefined) query.andWhere('message.starred = :starred', { starred });
+    if (starred !== undefined) query.andWhere(`${starred ? '' : 'NOT '}(:email = ANY(message.starredBy))`);
     if (search) {
       query.andWhere(
         new Brackets((where) =>
@@ -147,15 +149,19 @@ export class MessagesService {
   }
 
   toggleStar(id: string, tenantId: string, email: string): Promise<Message> {
-    return this.flag(id, tenantId, email, (root) => ({ starred: !root.starred }));
+    return this.flag(id, tenantId, email, 'starredBy', (root) => !root.starredBy.includes(email));
   }
 
   setArchived(id: string, tenantId: string, email: string, archived: boolean): Promise<Message> {
-    return this.flag(id, tenantId, email, () => ({ archived }));
+    return this.flag(id, tenantId, email, 'archivedBy', () => archived);
   }
 
   async deleteMessage(id: string, tenantId: string, email: string): Promise<void> {
-    const root = await this.thread(id, tenantId, email);
+    const root = await this.markAsRead(id, tenantId, email);
+    await this.flag(root.id, tenantId, email, 'deletedBy', () => true);
+    const { deletedBy } = await this.thread(root.id, tenantId, email, true);
+    // The other person keeps their copy until they delete it too.
+    if (![root.senderEmail, root.recipientEmail].every((person) => deletedBy.includes(person))) return;
     await this.messages.manager.transaction(async (manager) => {
       await manager.delete(Message, { parentId: root.id });
       await manager.delete(Message, { id: root.id });
@@ -188,8 +194,8 @@ export class MessagesService {
       }),
     );
     if (root) {
-      // A new reply brings the thread back to the top, and out of the archive.
-      await this.messages.update(root.id, { archived: false, updatedAt: new Date() });
+      // A new reply brings the thread back to the top of both inboxes.
+      await this.messages.update(root.id, { archivedBy: [], deletedBy: [], updatedAt: new Date() });
     }
 
     try {
@@ -212,8 +218,8 @@ export class MessagesService {
           companyName: tenant?.name || 'Workera',
           sentAt: `${new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' })} UTC`,
           messagePreview: message.preview,
-          messageUrl: `${base}${recipient.userId ? '/dashboard/inbox' : '/portal/messages'}`,
-        });
+          messageUrl: `${base}${recipient.userId ? '/dashboard/inbox' : `/portal/messages?company=${encodeURIComponent(tenant?.domain || '')}`}`,
+        }, sender.email);
         if (success) {
           message.emailNotificationSent = true;
           await this.messages.update(message.id, { emailNotificationSent: true });
@@ -226,16 +232,25 @@ export class MessagesService {
   }
 
   /** The thread that contains `id`, if this person takes part in it. */
-  private async thread(id: string, tenantId: string, email: string): Promise<Message> {
+  private async thread(id: string, tenantId: string, email: string, evenDeleted = false): Promise<Message> {
     const found = await this.messages.findOneBy({ id, tenantId });
     const root =
       found &&
-      (await this.messages.findOne({
-        where: { id: found.parentId || found.id, tenantId, parentId: IsNull() },
-        relations: { replies: true },
-        order: { replies: { createdAt: 'ASC' } },
-      }));
-    if (!root || ![root.senderEmail, root.recipientEmail].includes(email)) {
+      (await this.messages
+        .createQueryBuilder('message')
+        .addSelect(['message.starredBy', 'message.archivedBy', 'message.deletedBy'])
+        .leftJoinAndSelect('message.replies', 'reply')
+        .where('message.id = :id AND message.tenantId = :tenantId AND message.parentId IS NULL', {
+          id: found.parentId || found.id,
+          tenantId,
+        })
+        .orderBy('reply.createdAt', 'ASC')
+        .getOne());
+    if (
+      !root ||
+      ![root.senderEmail, root.recipientEmail].includes(email) ||
+      (root.deletedBy.includes(email) && !evenDeleted)
+    ) {
       throw new NotFoundException('Message not found');
     }
     return root;
@@ -243,19 +258,33 @@ export class MessagesService {
 
   private asSeenBy(root: Message, email: string): Message {
     root.unread = [root, ...(root.replies || [])].some((m) => m.recipientEmail === email && m.unread);
-    return root;
+    const { starredBy, archivedBy, deletedBy: _deletedBy, ...message } = root;
+    return { ...message, starred: starredBy.includes(email), archived: archivedBy.includes(email) } as Message;
   }
 
   private async flag(
     id: string,
     tenantId: string,
     email: string,
-    change: (root: Message) => Partial<Pick<Message, 'starred' | 'archived'>>,
+    column: 'starredBy' | 'archivedBy' | 'deletedBy',
+    wanted: (root: Message) => boolean,
   ): Promise<Message> {
     const root = await this.thread(id, tenantId, email);
-    const patch = change(root);
-    await this.messages.update(root.id, { ...patch, updatedAt: () => '"updatedAt"' });
-    return this.asSeenBy({ ...root, ...patch } as Message, email);
+    const on = wanted(root);
+    // Changed in the database, so that both people can do this at the same moment.
+    await this.messages
+      .createQueryBuilder()
+      .update()
+      .set({
+        [column]: () => `${on ? 'array_append' : ''}(array_remove("${column}", :email)${on ? ', :email' : ''})`,
+        updatedAt: () => '"updatedAt"',
+      })
+      .where('id = :id', { id: root.id })
+      .setParameters({ email })
+      .execute();
+    const others = root[column].filter((e) => e !== email);
+    root[column] = on ? [...others, email] : others;
+    return this.asSeenBy(root, email);
   }
 
   private async senderOf(from: AuthUser): Promise<Person> {

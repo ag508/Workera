@@ -110,7 +110,7 @@ gcloud run deploy workera-backend \
   --platform managed \
   --region us-central1 \
   --allow-unauthenticated \
-  --set-env-vars NODE_ENV=production,FRONTEND_URL=https://YOUR_FRONTEND_URL,DB_HOST=/cloudsql/YOUR_CONNECTION_NAME,DB_PORT=5432,DB_USERNAME=postgres,DB_NAME=workera \
+  --set-env-vars NODE_ENV=production,FRONTEND_URL=https://YOUR_FRONTEND_URL,PUBLIC_API_URL=https://YOUR_BACKEND_URL,DB_HOST=/cloudsql/YOUR_CONNECTION_NAME,DB_PORT=5432,DB_USERNAME=postgres,DB_NAME=workera \
   --set-secrets DB_PASSWORD=db-password:latest,JWT_SECRET=jwt-secret:latest \
   --add-cloudsql-instances YOUR_CONNECTION_NAME
 
@@ -127,6 +127,9 @@ FROM node:22-alpine
 WORKDIR /app
 ARG NEXT_PUBLIC_API_URL
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+# The address of this website itself, which search engines need.
+ARG NEXT_PUBLIC_SITE_URL
+ENV NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL
 COPY package*.json ./
 COPY backend/package.json backend/
 COPY frontend/package.json frontend/
@@ -186,7 +189,7 @@ steps:
 
   # Build frontend
   - name: 'gcr.io/cloud-builders/docker'
-    args: ['build', '-t', 'gcr.io/$PROJECT_ID/workera-frontend', '-f', 'frontend.Dockerfile', '--build-arg', 'NEXT_PUBLIC_API_URL=https://YOUR_BACKEND_URL', '.']
+    args: ['build', '-t', 'gcr.io/$PROJECT_ID/workera-frontend', '-f', 'frontend.Dockerfile', '--build-arg', 'NEXT_PUBLIC_API_URL=https://YOUR_BACKEND_URL', '--build-arg', 'NEXT_PUBLIC_SITE_URL=https://YOUR_FRONTEND_URL', '.']
 
   # Deploy frontend
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'

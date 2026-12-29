@@ -1,6 +1,6 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Between, In, IsNull, Repository } from 'typeorm';
 import { ActivityFeedService } from '../activity-feed/activity-feed.service';
 import { ApplicationsService } from '../applications/applications.service';
 import { AuthUser } from '../auth/decorators/current-user.decorator';
@@ -10,6 +10,7 @@ import { ApplicationStatus } from '../database/entities/application.entity';
 import { WorkeraEmailService } from '../email/workera-email.service';
 import { MeetingsService, VideoPlatform } from '../integrations/meetings.service';
 import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
+import { SchedulerService } from '../scheduler/scheduler.service';
 
 export interface ScheduleInterview {
   applicationId: string;
@@ -34,10 +35,19 @@ const UPCOMING = [
   InterviewStatus.CONFIRMED,
   InterviewStatus.RESCHEDULED,
 ];
+const REMIND_BEFORE_MS = 24 * 3600000;
+const KIND: Record<InterviewType, string> = {
+  [InterviewType.PHONE]: 'Phone',
+  [InterviewType.VIDEO]: 'Video',
+  [InterviewType.IN_PERSON]: 'In person',
+  [InterviewType.TECHNICAL]: 'Technical',
+  [InterviewType.HR]: 'HR',
+  [InterviewType.FINAL]: 'Final round',
+};
 const ENDED = [InterviewStatus.CANCELLED, InterviewStatus.COMPLETED];
 
 @Injectable()
-export class InterviewsService {
+export class InterviewsService implements OnModuleInit {
   private readonly logger = new Logger(InterviewsService.name);
 
   constructor(
@@ -47,7 +57,12 @@ export class InterviewsService {
     private readonly email: WorkeraEmailService,
     private readonly bell: InAppNotificationsService,
     private readonly activity: ActivityFeedService,
+    private readonly scheduler: SchedulerService,
   ) {}
+
+  onModuleInit() {
+    this.scheduler.every(10, 'Interview reminders', () => this.remindDue());
+  }
 
   /** `warning` tells the recruiter when a video call still needs a link. */
   async schedule(
@@ -83,6 +98,7 @@ export class InterviewsService {
         notes: data.notes,
         interviewerId: data.interviewerId,
         timezone: data.timezone,
+        remindedAt: this.alreadyNear(data.scheduledAt),
       }),
     );
     if (EARLY_STAGES.includes(application.status)) {
@@ -94,8 +110,11 @@ export class InterviewsService {
     }
 
     const interview = await this.require(id, tenantId);
-    const warning = await this.meetings.arrange(interview);
-    await this.sendInvitation(interview);
+    const problem = await this.meetings.arrange(interview);
+    const lacksLink = interview.type === InterviewType.VIDEO && !interview.meetingLink && !interview.location;
+    const warning = problem || (lacksLink ? 'This video interview has no meeting link yet. Add one before it starts.' : undefined);
+    await this.sendInvitation(interview, actor);
+    await this.tellInterviewer(interview, actor, 'You have an interview');
     await this.announce(interview, actor, ActivityType.INTERVIEW_SCHEDULED, 'was scheduled');
     await this.quietly(() =>
       this.bell.notifyInterviewScheduled(
@@ -150,8 +169,10 @@ export class InterviewsService {
             `Your interview for ${interview.application.job.title} on ${this.when(interview).join(' at ')} ` +
             `has been cancelled. We will be in touch about next steps.\n\n` +
             (await this.applications.companyName(interview.application.job)),
+          replyTo: actor.email,
         }),
       );
+      await this.tellInterviewer(interview, actor, 'Interview cancelled');
       await this.announce(interview, actor, ActivityType.INTERVIEW_CANCELLED, 'was cancelled');
     } else if (status === InterviewStatus.COMPLETED) {
       await this.announce(interview, actor, ActivityType.INTERVIEW_COMPLETED, 'was completed');
@@ -165,10 +186,15 @@ export class InterviewsService {
     if (ENDED.includes(interview.status)) {
       throw new BadRequestException(`This interview is already ${interview.status}`);
     }
-    await this.interviews.update(id, { scheduledAt, status: InterviewStatus.RESCHEDULED });
+    await this.interviews.update(id, {
+      scheduledAt,
+      status: InterviewStatus.RESCHEDULED,
+      remindedAt: this.alreadyNear(scheduledAt),
+    });
     Object.assign(interview, { scheduledAt, status: InterviewStatus.RESCHEDULED });
     await this.meetings.update(interview);
-    await this.sendInvitation(interview);
+    await this.sendInvitation(interview, actor, true);
+    await this.tellInterviewer(interview, actor, 'Interview moved');
     await this.announce(interview, actor, ActivityType.INTERVIEW_SCHEDULED, 'was rescheduled');
     return interview;
   }
@@ -187,7 +213,8 @@ export class InterviewsService {
     await this.interviews.update(id, { meetingLink, location, notes });
     if (before !== `${meetingLink}|${location}` && !ENDED.includes(interview.status)) {
       await this.meetings.update(interview);
-      await this.sendInvitation(interview);
+      await this.sendInvitation(interview, actor, true);
+      await this.tellInterviewer(interview, actor, 'Interview changed');
     }
     return interview;
   }
@@ -209,19 +236,31 @@ export class InterviewsService {
     if (ENDED.includes(interview.status) || interview.scheduledAt < new Date()) {
       throw new BadRequestException('Only an upcoming interview can have a reminder');
     }
-    const [interviewDate, interviewTime] = this.when(interview);
-    const { success } = await this.email.sendInterviewReminder(interview.application.candidate.email, {
-      candidateName: this.candidateName(interview),
-      jobTitle: interview.application.job.title,
-      companyName: await this.applications.companyName(interview.application.job),
-      interviewDate,
-      interviewTime,
-      hoursUntil: Math.max(1, Math.round((interview.scheduledAt.getTime() - Date.now()) / 3600000)),
-      meetingLink: interview.meetingLink,
-      location: interview.location,
-      interviewers: this.interviewerName(interview),
-    });
+    const { success } = await this.email.sendInterviewReminder(
+      interview.application.candidate.email,
+      await this.details(interview),
+      interview.interviewer?.email,
+    );
+    if (success) await this.interviews.update(id, { remindedAt: new Date() });
     return success;
+  }
+
+  /** Reminds every candidate once, a day ahead. */
+  async remindDue(): Promise<void> {
+    const due = await this.interviews.find({
+      select: { id: true, tenantId: true },
+      where: {
+        status: In(UPCOMING),
+        remindedAt: IsNull(),
+        scheduledAt: Between(new Date(), new Date(Date.now() + REMIND_BEFORE_MS)),
+      },
+      loadEagerRelations: false,
+    });
+    for (const { id, tenantId } of due) {
+      // Another server may be doing the same.
+      const { affected } = await this.interviews.update({ id, remindedAt: IsNull() }, { remindedAt: new Date() });
+      if (affected) await this.quietly(() => this.sendReminder(id, tenantId));
+    }
   }
 
   // ---- Helpers --------------------------------------------------------------------
@@ -252,9 +291,26 @@ export class InterviewsService {
     return `${candidate.firstName} ${candidate.lastName}`.trim();
   }
 
-  private interviewerName({ interviewer }: Interview): string {
-    const name = interviewer && `${interviewer.firstName || ''} ${interviewer.lastName || ''}`.trim();
-    return name || 'Hiring team';
+  private alreadyNear(scheduledAt: Date): Date | null {
+    return scheduledAt.getTime() - Date.now() < REMIND_BEFORE_MS ? new Date() : null;
+  }
+
+  private async details(interview: Interview) {
+    const [interviewDate, interviewTime] = this.when(interview);
+    const { interviewer } = interview;
+    return {
+      candidateName: this.candidateName(interview),
+      jobTitle: interview.application.job.title,
+      companyName: await this.applications.companyName(interview.application.job),
+      interviewDate,
+      interviewTime,
+      interviewType: KIND[interview.type] || interview.type,
+      duration: interview.durationMinutes,
+      interviewer: interviewer && `${interviewer.firstName || ''} ${interviewer.lastName || ''}`.trim(),
+      meetingLink: interview.meetingLink,
+      location: interview.location,
+      // Interview notes are the team's own, so they are never sent.
+    };
   }
 
   /** Date and time in the zone the interview was booked in. */
@@ -271,28 +327,29 @@ export class InterviewsService {
     ];
   }
 
-  private sendInvitation(interview: Interview) {
+  private sendInvitation(interview: Interview, actor: AuthUser, changed = false) {
     return this.quietly(async () => {
-      const [interviewDate, interviewTime] = this.when(interview);
       const { success, error } = await this.email.sendInterviewScheduled(
         interview.application.candidate.email,
-        {
-          candidateName: this.candidateName(interview),
-          jobTitle: interview.application.job.title,
-          companyName: await this.applications.companyName(interview.application.job),
-          interviewDate,
-          interviewTime,
-          timezone: interview.timezone || 'UTC',
-          interviewType: interview.type,
-          duration: interview.durationMinutes,
-          interviewers: this.interviewerName(interview),
-          meetingLink: interview.meetingLink,
-          location: interview.location,
-          // Interview notes are the team's own, so they are never sent.
-        },
+        { ...(await this.details(interview)), changed },
+        interview.interviewer?.email || actor.email,
       );
       if (!success) throw new Error(error);
     });
+  }
+
+  /** Whoever arranges their own interview knows about it already. */
+  private async tellInterviewer(interview: Interview, actor: AuthUser, title: string) {
+    const { interviewer, application, meetingLink, location } = interview;
+    if (!interviewer?.email || interviewer.id === actor.userId) return;
+    await this.quietly(() =>
+      this.email.sendNotice(interviewer.email, {
+        title: `${title}: ${this.candidateName(interview)}, ${application.job.title}`,
+        body: [this.when(interview).join(' at '), meetingLink || location].filter(Boolean).join('. '),
+        path: `/dashboard/applications/${application.id}`,
+        action: 'Open application',
+      }),
+    );
   }
 
   private announce(interview: Interview, actor: AuthUser, type: ActivityType, what: string) {

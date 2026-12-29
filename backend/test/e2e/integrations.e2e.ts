@@ -117,7 +117,7 @@ describe('integrations', () => {
     expect(res.headers['content-type']).toContain('application/xml');
     expect(res.text).toContain('<title><![CDATA[R&D <Lead>]]></title>');
     expect(res.text).toContain(`/jobs/${job.id}?source=indeed`);
-    expect(res.text).toContain('Do ]]]]><![CDATA[> things');
+    expect(res.text).toContain('<p>Do ]]&gt; things</p>');
     await h.http().get('/integrations/jobs/feed/nobody').expect(404);
   });
 });

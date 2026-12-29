@@ -49,7 +49,7 @@ const SAFE = [
 const QUESTIONS = [
   ['What do we need to get started?', 'An email address. Create your company, invite your team and publish a job. Departments, budgets and approval rules can follow when you need them.'],
   ['Do candidates need an account to apply?', 'No. They open the job, add their resume and send it. An account is only for following the application, answering an offer and reading messages.'],
-  ['Does Workera post to LinkedIn or Indeed?', 'Not by itself. Each job has separate links for the places you share it, and your company has a feed of open jobs that job boards can read. Analytics then shows which place brought which hire.'],
+  ['Does Workera post to LinkedIn or Indeed?', 'Workera prepares a job list in the format each of them reads, but both decide themselves whom they accept, so you apply there first. Telegram channels need no approval. Boards such as Adzuna, Jooble and Talent.com read your jobs once you register the list with them. Applications that a board sends to your mailbox are added to the job by themselves.'],
   ['Does a computer decide who gets rejected?', 'No. Workera compares resumes with the job and suggests an order. People on your team move applicants forward or turn them down.'],
   ['Does it work without AI?', 'Yes. Without an AI key, resumes are read by fixed rules, matching compares skills and search compares words. With one, all three also understand meaning. The app tells you which one was used.'],
   ['Which calendars and meeting tools does it work with?', 'Google Calendar with Google Meet, and Zoom. For anything else, paste the meeting link or enter an address.'],

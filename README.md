@@ -63,6 +63,10 @@ All backend settings are described in [backend/.env.example](backend/.env.exampl
 | AI key (`NVIDIA_NIM_API_KEY`) | Resumes are read by rules, matching compares skills, job descriptions start from a template |
 | Google or Zoom | Meeting links are entered by hand |
 
+To connect AI, create a key at https://build.nvidia.com/thinkingmachines/inkling-2-mini, set `NVIDIA_NIM_API_KEY` in `backend/.env`, restart the backend and run `npm run check:ai`. NVIDIA's free trial does not allow personal data, so use made-up resumes with it.
+
+[docs/FEATURES.md](docs/FEATURES.md) lists every feature, what was tested and the known faults.
+
 The frontend needs `NEXT_PUBLIC_API_URL` if the backend is not on `http://localhost:3001`. It is built into the pages, so set it before `npm run build`.
 
 ## Tests
@@ -70,7 +74,7 @@ The frontend needs `NEXT_PUBLIC_API_URL` if the backend is not on `http://localh
 ```bash
 cd backend
 npm test              # unit tests
-npm run test:e2e      # the API against a real database; set E2E_DB_PORT if PostgreSQL is not on 5432
+npm run test:e2e      # the API against a real database; E2E_DB_PORT must name a disposable PostgreSQL server
 
 cd ../frontend
 npm run typecheck
@@ -93,7 +97,17 @@ docs/       problem list, deployment, original requirements
 
 ## Job boards
 
-Workera does not post to LinkedIn, Indeed, Naukri or Workday. They open those interfaces only to approved partners; early code for them is parked in [backend/partner-integrations](backend/partner-integrations/README.md). Instead, each job has tracked links that show in analytics where applicants came from, and each company has an XML feed of its open jobs.
+Set up under **Settings > Job boards**, chosen per job when publishing. Applications from all of them land in the same applicant list, which can be filtered by source and sorted by match.
+
+| How | Boards | What the company does once |
+|---|---|---|
+| Posted by Workera | Telegram channel | Create a bot and a channel |
+| Read from the careers page | Google for Jobs | Confirm the website in Search Console |
+| Board reads a job list | Adzuna, Jooble, Talent.com, Careerjet | Register the list's address |
+| Board reads a job list, after approval | LinkedIn, Indeed, ZipRecruiter | Apply as a partner |
+| Posted by hand | Naukri, foundit, Shine | Send their application emails to the connected mailbox |
+
+Boards other than Telegram can only reach an installation on the internet; set `FRONTEND_URL` and `PUBLIC_API_URL` to its public addresses. A connected mailbox (IMAP, port 993) is read every five minutes. Emails with a resume that come from a known board, or name an open job in the subject or text, become applications; unclear ones wait above the applicant list.
 
 ## License
 

@@ -19,6 +19,7 @@ import { ActivityFeedModule } from './activity-feed/activity-feed.module';
 import { DemoModule } from './demo/demo.module';
 import { SearchModule } from './search/search.module';
 import { IntegrationsModule } from './integrations/integrations.module';
+import { JobBoardsModule } from './job-boards/job-boards.module';
 import { HealthModule } from './health/health.module';
 import { OrganizationModule } from './organization/organization.module';
 import { SchedulerModule } from './scheduler/scheduler.module';
@@ -63,6 +64,8 @@ import { RolesGuard } from './auth/guards/roles.guard';
     ActivityFeedModule,
     SearchModule,
     DemoModule,
+    // Before integrations, whose last controller has broader paths.
+    JobBoardsModule,
     IntegrationsModule,
     HealthModule,
     OrganizationModule,

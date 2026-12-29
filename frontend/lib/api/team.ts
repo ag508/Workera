@@ -18,6 +18,8 @@ export const team = {
     sendCode: (body: { email: string; firstName: string }) => request('/users/otp/request-register', { method: 'POST', body }),
     register: (body: object) => request<Signed>('/users/otp/verify-register', { method: 'POST', body }),
     sendResetCode: (email: string) => request('/users/otp/request-password-reset', { method: 'POST', body: { email } }),
+    acceptInvitation: (body: { email: string; token: string; password: string }) =>
+      request<Signed>('/users/invitation/accept', { method: 'POST', body }),
     resetPassword: (body: { email: string; otpCode: string; newPassword: string }) =>
       request('/users/otp/reset-password', { method: 'POST', body }),
     me: () => get<T.User>('/users/me'),
@@ -58,8 +60,23 @@ export const team = {
     duplicate: (id: string) => post<T.Job>(`/jobs/${id}/duplicate`),
     remove: (id: string) => del(`/jobs/${id}`),
   },
+  boards: {
+    list: () => get<T.JobBoardOverview>('/job-boards'),
+    set: (id: string, body: object) => put<T.JobBoardOverview>(`/job-boards/${id}`, body),
+    setCountry: (country: string) => put<T.JobBoardOverview>('/job-boards/country', { country }),
+    forJob: (jobId: string) => get<T.JobOnBoard[]>(`/job-boards/jobs/${jobId}`),
+    choose: (jobId: string, channels: string[]) => put<T.JobOnBoard[]>(`/job-boards/jobs/${jobId}`, { channels }),
+    retry: (jobId: string) => post<T.JobOnBoard[]>(`/job-boards/jobs/${jobId}/retry`),
+    mailbox: () => get<T.Mailbox | null>('/job-boards/mailbox'),
+    connectMailbox: (body: { host: string; user: string; password: string }) => put<T.Mailbox>('/job-boards/mailbox', body),
+    checkMailbox: () => post<T.Mailbox | null>('/job-boards/mailbox/check'),
+    disconnectMailbox: () => del('/job-boards/mailbox'),
+    waiting: () => get<T.WaitingApplication[]>('/job-boards/inbound'),
+    assign: (id: string, body: object) => post<{ applicationId: string }>(`/job-boards/inbound/${id}/assign`, body),
+    dismiss: (id: string) => del(`/job-boards/inbound/${id}`),
+  },
   applications: {
-    list: (query: { jobId?: string; candidateId?: string; status?: string; search?: string; page?: number; limit?: number }) =>
+    list: (query: { jobId?: string; candidateId?: string; status?: string; source?: string; sort?: string; search?: string; page?: number; limit?: number }) =>
       full<Paged<T.Application>>('/applications', { as, query }),
     get: (id: string) => get<T.ApplicationDetail>(`/applications/${id}`),
     add: (candidateId: string, jobId: string) => post<T.Application>('/applications', { candidateId, jobId }),

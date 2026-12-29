@@ -1,5 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { NvidiaNimService } from '../ai/nvidia-nim.service';
+import { readByRules, splitName } from './resume-rules';
+
+const KNOWN_SKILLS = [
+  'JavaScript', 'TypeScript', 'Python', 'Java', 'React', 'Node.js', 'Angular', 'Vue', 'SQL', 'MongoDB',
+  'PostgreSQL', 'AWS', 'Docker', 'Kubernetes', 'Git', 'Machine Learning', 'DevOps', 'CI/CD', 'REST API',
+  'GraphQL', 'HTML', 'CSS', 'C++', 'C#', 'Ruby', 'PHP', 'Swift', 'Kotlin', 'Django', 'Flask', 'TensorFlow',
+  'PyTorch', 'Pandas', 'NumPy', 'Redis', 'Elasticsearch', 'Terraform', 'Next.js', 'Nest.js', 'Spring Boot',
+  'FastAPI', 'Rust', 'Scala', 'MATLAB', 'Azure', 'GCP', 'Jenkins', 'GitHub Actions', 'Figma', 'Adobe XD',
+  'Photoshop', 'Illustrator', 'Jira', 'Confluence', 'Scrum', 'Kanban', 'Microservices', 'gRPC', 'Excel',
+  'Tableau', 'Power BI', 'Salesforce', 'SAP', 'SEO', 'Google Analytics',
+];
 
 /** What a job asks for, in the shape the scorer compares against. */
 export const jobCriteria = (job: {
@@ -102,8 +113,8 @@ export class AIResumeParserService {
    */
   async parseResumeWithAI(resumeText: string): Promise<ParsedResumeData> {
     if (!this.nim.isEnabled()) {
-      this.logger.warn('AI not configured, using regex-based parsing');
-      return this.parseWithRegex(resumeText);
+      this.logger.warn('AI not configured, reading the resume by rules');
+      return this.parseByRules(resumeText);
     }
 
     try {
@@ -125,89 +136,40 @@ Rules: normalize dates to YYYY-MM. isCurrent=true if endDate is "Present"/"Curre
 
 Resume:
 ${resumeText}`,
-        { maxTokens: 3500 },
+        { maxTokens: 8000 },
       );
       return this.validateAndEnhanceData(parsed);
     } catch (error) {
-      this.logger.error(`AI parsing failed, falling back to regex: ${(error as Error).message}`);
-      return this.parseWithRegex(resumeText);
+      this.logger.error(`AI parsing failed, reading by rules instead: ${(error as Error).message}`);
+      return this.parseByRules(resumeText);
     }
   }
 
-  /**
-   * Fallback regex-based parsing
-   */
-  private parseWithRegex(resumeText: string): ParsedResumeData {
-    const data = this.getEmptyResumeData();
-
-    // Extract email
-    const emailMatch = resumeText.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/);
-    if (emailMatch) {
-      data.personalInfo.email = emailMatch[0];
-    }
-
-    // Extract phone
-    const phoneMatch = resumeText.match(/(\+\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/);
-    if (phoneMatch) {
-      data.personalInfo.phone = phoneMatch[0];
-    }
-
-    // Extract LinkedIn URL
-    const linkedInMatch = resumeText.match(/linkedin\.com\/in\/[\w-]+/i);
-    if (linkedInMatch) {
-      data.personalInfo.linkedinUrl = `https://${linkedInMatch[0]}`;
-    }
-
-    // Extract GitHub URL
-    const githubMatch = resumeText.match(/github\.com\/[\w-]+/i);
-    if (githubMatch) {
-      data.personalInfo.githubUrl = `https://${githubMatch[0]}`;
-    }
-
-    // Extract skills
-    const skillKeywords = [
-      'JavaScript', 'TypeScript', 'Python', 'Java', 'React', 'Node.js', 'Angular', 'Vue',
-      'SQL', 'MongoDB', 'PostgreSQL', 'AWS', 'Docker', 'Kubernetes', 'Git', 'Agile',
-      'Machine Learning', 'AI', 'DevOps', 'CI/CD', 'REST API', 'GraphQL', 'HTML', 'CSS',
-      'C++', 'C#', 'Go', 'Ruby', 'PHP', 'Swift', 'Kotlin', 'Django', 'Flask', 'Express',
-      'TensorFlow', 'PyTorch', 'Pandas', 'NumPy', 'Redis', 'Elasticsearch', 'Terraform',
-      'Next.js', 'Nest.js', 'Spring Boot', 'FastAPI', 'Rust', 'Scala', 'R', 'MATLAB',
-      'Azure', 'GCP', 'Heroku', 'Vercel', 'Netlify', 'Jenkins', 'CircleCI', 'GitHub Actions',
-      'Figma', 'Sketch', 'Adobe XD', 'Photoshop', 'Illustrator', 'Jira', 'Confluence',
-      'Scrum', 'Kanban', 'TDD', 'BDD', 'Microservices', 'REST', 'SOAP', 'gRPC'
-    ];
-
+  /** Without AI, or when it fails. */
+  private parseByRules(resumeText: string): ParsedResumeData {
+    const read = readByRules(resumeText);
+    // One-letter and everyday words such as R and Go count only in the resume's own list of skills.
     const text = words(resumeText.replace(/\.(?=\s|$)/g, ' '));
-    data.skills.technical = skillKeywords.filter(skill => text.includes(words(skill)));
-
-    // Infer years of experience
-    const yearsMatch = resumeText.match(/(\d+)\+?\s*years?\s*(of)?\s*experience/i);
-    if (yearsMatch) {
-      data.totalYearsOfExperience = parseInt(yearsMatch[1]);
-    }
-
-    // Extract summary
-    const summaryPatterns = [
-      /(?:Summary|Profile|About|Objective)\s*:?\s*([^\n]{50,500})/i,
-      /^([A-Z][^.!?]*(?:[.!?][^.!?]*){1,3})/m
-    ];
-
-    for (const pattern of summaryPatterns) {
-      const match = resumeText.match(pattern);
-      if (match) {
-        data.summary = match[1].trim();
-        break;
-      }
-    }
-
-    // Extract name (first line that looks like a name)
-    const nameMatch = resumeText.match(/^([A-Z][a-z]+)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/m);
-    if (nameMatch) {
-      data.personalInfo.firstName = nameMatch[1];
-      data.personalInfo.lastName = nameMatch[2];
-    }
-
-    return data;
+    const listed = new Set(read.skills.map((s) => s.toLowerCase()));
+    const mentioned = KNOWN_SKILLS.filter((s) => !listed.has(s.toLowerCase()) && text.includes(words(s)));
+    const linkedin = resumeText.match(/linkedin\.com\/in\/[\w-]+/i)?.[0];
+    const github = resumeText.match(/github\.com\/[\w-]+/i)?.[0];
+    return this.validateAndEnhanceData({
+      personalInfo: {
+        ...splitName(read.name),
+        email: read.email || '',
+        phone: read.phone || '',
+        location: read.location || '',
+        linkedinUrl: linkedin ? `https://${linkedin}` : '',
+        githubUrl: github ? `https://${github}` : '',
+      },
+      summary: read.summary,
+      totalYearsOfExperience: read.years,
+      experience: read.experience.map((e) => ({ ...e, isCurrent: e.endDate === 'Present' })),
+      education: read.education,
+      skills: { technical: [...read.skills, ...mentioned] },
+      certifications: read.certifications.map((name) => ({ name, issuer: '' })),
+    });
   }
 
   /**

@@ -19,7 +19,8 @@ export function ApplyForm({ form, company }: { form: PublicForm; company?: strin
   const account = useCandidate(signedIn);
   const me = account.data?.tenantId === form.tenantId ? account.data : undefined;
   const [sent, setSent] = useState<{ email: string }>();
-  const [filled, setFilled] = useState(false);
+  const [filled, setFilled] = useState<'yes' | 'unreadable'>();
+  const [problem, setProblem] = useState('');
   const resume = useRef<Upload | undefined>(undefined);
 
   const fields = [...form.fields].sort((a, b) => a.order - b.order);
@@ -50,12 +51,15 @@ export function ApplyForm({ form, company }: { form: PublicForm; company?: strin
   /** Saves typing: contact details still empty are filled from the resume. */
   async function read(file: File | undefined, element: HTMLFormElement) {
     resume.current = undefined;
-    setFilled(false);
+    setProblem('');
+    setFilled(undefined);
     if (!file) return;
     const upload = await toUpload(file).catch(() => undefined);
     if (!upload) return;
     resume.current = upload;
-    const person = (await site.readResume(upload).catch(() => undefined))?.personalInfo;
+    // A file that cannot be used at all is reported here, not only after everything is filled in.
+    const read = await site.readResume(upload).catch((e: Error) => { setProblem(e.message); });
+    const person = read?.personalInfo;
     let any = false;
     for (const [key, value] of Object.entries(person || {})) {
       const input = element.elements.namedItem(key);
@@ -64,7 +68,7 @@ export function ApplyForm({ form, company }: { form: PublicForm; company?: strin
         any = true;
       }
     }
-    setFilled(any);
+    setFilled(any ? 'yes' : read && !read.readable ? 'unreadable' : undefined);
   }
 
   const known: Record<string, string | null | undefined> = me ? { firstName: me.firstName, lastName: me.lastName, email: me.email, phone: me.phone, linkedin: me.linkedinUrl, linkedinUrl: me.linkedinUrl, portfolio: me.portfolioUrl, portfolioUrl: me.portfolioUrl, location: me.location } : {};
@@ -90,9 +94,11 @@ export function ApplyForm({ form, company }: { form: PublicForm; company?: strin
       {form.welcomeMessage && <Prose>{form.welcomeMessage}</Prose>}
       {signIn && !me && <p className="text-slate">Applied here before? <a className="font-semibold text-forest hover:underline" href={signIn}>Sign in</a> and your details are filled in.</p>}
       {(fileField || form.settings.collectResume !== false) && (
-        <Input label={fileField?.label || 'Resume'} name="resume" type="file" accept=".pdf,.docx,.txt" className="py-2" optional={!fileField?.required} hint="PDF, Word or text, up to 10 MB" onChange={(e) => read(e.target.files?.[0], e.target.form!)} />
+        <Input label={fileField?.label || 'Resume'} name="resume" type="file" accept=".pdf,.docx,.txt" className="py-2" optional={!fileField?.required || !!me?.resumeUrl} hint={me?.resumeUrl ? 'Without a file here, we send the resume from your profile.' : 'PDF, Word or text, up to 10 MB'} onChange={(e) => read(e.target.files?.[0], e.target.form!)} />
       )}
-      {filled && <Notice>We filled in your details from the resume. Please check them.</Notice>}
+      {problem && <Notice tone="bad">{problem}</Notice>}
+      {filled === 'yes' && <Notice>We filled in your details from the resume. Please check them.</Notice>}
+      {filled === 'unreadable' && <Notice tone="warning">This file has no text we can read, perhaps because it is a scan. The team can still open it, but a version with text helps them find you.</Notice>}
       {fields.filter((f) => f.type !== 'file').map((f) => <Question key={f.id} field={f} value={known[f.id]} fixed={!!me && f.id === 'email'} />)}
       {form.settings.collectCoverLetter && !fields.some((f) => f.id === 'coverLetter') && <Textarea label="Cover letter" name="coverLetter" optional rows={7} />}
       <p className="text-xs text-slate">Your answers go to the company that offers this job. See the <a href="/privacy" className="underline">privacy policy</a>.</p>

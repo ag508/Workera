@@ -1,3 +1,4 @@
+import { AuthUser } from '../auth/decorators/current-user.decorator';
 import {
   BadRequestException,
   ConflictException,
@@ -17,6 +18,7 @@ import { OTPService } from '../email/otp.service';
 import { createOrganizationDefaults } from '../organization/organization.defaults';
 import { WorkeraEmailService } from '../email/workera-email.service';
 import {
+  AcceptInvitationDto,
   ChangePasswordDto,
   InviteUserDto,
   LoginUserDto,
@@ -38,6 +40,14 @@ export interface UserAuthResponse {
 const withoutPassword = ({ password: _password, ...user }: User): SafeUser => user as SafeUser;
 
 /** Recruiter emails are unique across all companies, so sign-in never needs a tenant. */
+const INVITATION_DAYS = 7;
+const ROLE_NAME: Record<UserRole, string> = {
+  [UserRole.ADMIN]: 'admin',
+  [UserRole.RECRUITER]: 'recruiter',
+  [UserRole.HIRING_MANAGER]: 'hiring manager',
+  [UserRole.VIEWER]: 'viewer',
+};
+
 @Injectable()
 export class UsersService {
   private readonly logger = new Logger(UsersService.name);
@@ -145,6 +155,22 @@ export class UsersService {
       emailVerifiedAt: user.emailVerifiedAt || new Date(),
     });
     return { success: true, message: 'Password has been reset successfully' };
+  }
+
+  async acceptInvitation({ email, token, password }: AcceptInvitationDto): Promise<UserAuthResponse> {
+    const { valid } = await this.otpService.verifyOTP(email, token, 'invitation');
+    const user = valid && (await this.findByEmail(email));
+    if (!user?.isActive) {
+      throw new BadRequestException('This invitation has expired or was used already. Ask for a code instead.');
+    }
+    user.emailVerified = true;
+    user.emailVerifiedAt = new Date();
+    await this.userRepository.update(user.id, {
+      password: await bcrypt.hash(password, 10),
+      emailVerified: true,
+      emailVerifiedAt: user.emailVerifiedAt,
+    });
+    return this.authResponse(user);
   }
 
   // ---- My account -------------------------------------------------------------
@@ -262,8 +288,8 @@ export class UsersService {
     });
   }
 
-  /** The invitee gets a code and sets a password through the normal reset flow. */
-  async invite(tenantId: string, dto: InviteUserDto): Promise<SafeUser> {
+  /** The invitee chooses a password through a link; a code by email works as well, any time. */
+  async invite({ tenantId, userId }: AuthUser, dto: InviteUserDto): Promise<SafeUser> {
     if (await this.findByEmail(dto.email)) {
       throw new ConflictException('This email already has a Workera account');
     }
@@ -280,7 +306,24 @@ export class UsersService {
         onboardingCompleted: true,
       }),
     );
-    await this.otpService.sendOTP(user.email, user.firstName, 'password-reset');
+    const inviter = await this.getById(userId, tenantId);
+    const token = await this.otpService.createInvitation(user.email, INVITATION_DAYS);
+    const base = process.env.FRONTEND_URL || 'http://localhost:3000';
+    // After the #, so that the token does not end up in server logs.
+    const inviteUrl = `${base}/invitation#${new URLSearchParams({ email: user.email, token })}`;
+    if (!['production', 'test'].includes(process.env.NODE_ENV)) {
+      this.logger.log(`[dev] Invitation for ${user.email}: ${inviteUrl}`);
+    }
+    const { success, error } = await this.emailService.sendInvitation(user.email, {
+      userName: user.firstName,
+      inviterName: `${inviter.firstName || ''} ${inviter.lastName || ''}`.trim() || inviter.email,
+      companyName: tenant.name,
+      role: ROLE_NAME[user.role],
+      inviteUrl,
+      resetUrl: `${base}/forgot-password`,
+      days: INVITATION_DAYS,
+    });
+    if (!success) this.logger.error(`Invitation was not sent: ${error}`);
     return withoutPassword(user);
   }
 

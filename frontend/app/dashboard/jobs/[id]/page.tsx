@@ -8,12 +8,13 @@ import { StageMark } from '@/components/brand/ribbon';
 import { Applicants } from '@/components/domain/applicants';
 import { FormEditor } from '@/components/domain/form-editor';
 import { JobForm } from '@/components/domain/job-form';
+import { JobPostings, PublishButton } from '@/components/domain/job-boards';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { CopyLine } from '@/components/ui/copy';
 import { Empty, Facts, Load, PageHeader, Prose, RowLink, Section, Status, Table, Tabs, Tags } from '@/components/ui/display';
 import { Form, Textarea } from '@/components/ui/form';
 import { Confirm, Menu } from '@/components/ui/overlay';
-import { API_URL, request } from '@/lib/api/client';
+import { request } from '@/lib/api/client';
 import { team } from '@/lib/api/team';
 import type { ApplicationStatus, Job } from '@/lib/api/types';
 import { formatDay, formatSalary, plural, words } from '@/lib/format';
@@ -34,7 +35,6 @@ function Detail({ job }: { job: Job }) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const company = useQuery({ queryKey: ['company'], queryFn: team.company.get });
-  const publish = useAction(() => team.jobs.publish(job.id), { done: 'Published on your careers page' });
   const close = useAction(() => team.jobs.close(job.id), { done: 'Closed. Nobody can apply any more.' });
   const save = useAction((body: object) => team.jobs.update(job.id, body), { done: 'Job saved', quiet: true });
   const duplicate = useAction(() => team.jobs.duplicate(job.id), { done: 'Copied as a new draft', then: (copy) => router.push(`/dashboard/jobs/${copy.id}?tab=description`) });
@@ -57,7 +57,7 @@ function Detail({ job }: { job: Job }) {
         {job.status === 'posted' && path && <ButtonLink look="secondary" href={path} external>View as a candidate</ButtonLink>}
         {can.write && (
           <>
-            {job.status !== 'posted' && <Button busy={publish.isPending} onClick={() => publish.mutate()}>{job.status === 'draft' ? 'Publish' : 'Publish again'}</Button>}
+            {job.status !== 'posted' && <PublishButton job={job} />}
             {job.status === 'posted' && (
               <Confirm title="Close this job?" body="It leaves your careers page and nobody can apply any more. The applicants stay, and you can publish it again." confirm="Close job" onConfirm={() => close.mutateAsync()} trigger={(open) => <Button look="secondary" onClick={open}>Close</Button>} />
             )}
@@ -104,15 +104,13 @@ function Detail({ job }: { job: Job }) {
       ))}
       {tab === 'form' && <JobFormTab job={job} />}
       {tab === 'promote' && (
-        job.status !== 'posted' ? <Empty title="Publish the job first">Links work once the job is on your careers page.</Empty> : company.data && path && (
+        job.status !== 'posted' ? <Empty title="Publish the job first">Job boards and links work once the job is on your careers page.</Empty> : company.data && path && (
           <div className="grid max-w-3xl gap-10">
+            <JobPostings job={job} path={path} />
             <Section title="Links that remember where people came from" note="Use one per place. Analytics then shows which place brings applicants, interviews and hires.">
               <div className="divide-y divide-line border-y border-line">
                 {['linkedin', 'indeed', 'facebook', 'newsletter', 'referral'].map((source) => <CopyLine key={source} label={source === 'linkedin' ? 'LinkedIn' : words(source)} value={`${location.origin}${path}?source=${source}`} />)}
               </div>
-            </Section>
-            <Section title="Job boards" note="Indeed and most job aggregators read this address by themselves. Register it there once; it always lists your open jobs.">
-              <div className="border-y border-line"><CopyLine label="Feed of all open jobs" value={`${API_URL}/integrations/jobs/feed/${company.data.slug}?source=indeed`} /></div>
             </Section>
           </div>
         )

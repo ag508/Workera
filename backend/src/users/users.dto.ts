@@ -45,6 +45,17 @@ export class VerifyOTPDto extends EmailDto {
   otpCode: string;
 }
 
+export class AcceptInvitationDto extends EmailDto {
+  @IsString()
+  @Length(64, 64)
+  token: string;
+
+  // bcrypt only reads the first 72 bytes.
+  @MinLength(8)
+  @MaxLength(72)
+  password: string;
+}
+
 export class RegisterUserDto extends VerifyOTPDto {
   // bcrypt only reads the first 72 bytes.
   @MinLength(8)

@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { useCallback } from 'react';
 import { toast } from 'sonner';
 
@@ -31,7 +31,6 @@ export function useAction<Input = void, Result = unknown>(
 /** Filters and tabs live in the address, so Back and shared links work. */
 export function useParam(name: string, fallback = '') {
   const params = useSearchParams();
-  const router = useRouter();
   const path = usePathname();
   const value = params.get(name) ?? fallback;
   const set = useCallback(
@@ -41,9 +40,10 @@ export function useParam(name: string, fallback = '') {
       else updated.delete(name);
       if (name !== 'page') updated.delete('page');
       const search = updated.toString();
-      router.replace(search ? `${path}?${search}` : path, { scroll: false });
+      // Not the router: it changes the address later, and a second filter changed meanwhile would undo the first.
+      window.history.replaceState(null, '', search ? `${path}?${search}` : path);
     },
-    [router, path, name, fallback],
+    [path, name, fallback],
   );
   return [value, set] as const;
 }

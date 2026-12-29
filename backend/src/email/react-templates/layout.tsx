@@ -19,8 +19,8 @@ import {
  * single gradient CTA button. Every template in this folder uses this shell so
  * the brand reads consistently across OTP, welcome, application-status, etc.
  *
- * Children receive string placeholders like `{{userName}}` verbatim — Resend
- * substitutes them at send time.
+ * These are messages about someone's own account or application. Bulk mail, which
+ * needs an unsubscribe link, is composed in the campaigns service.
  */
 
 export const WORKERA_PALETTE = {
@@ -34,6 +34,8 @@ export const WORKERA_PALETTE = {
   brandDark: '#047857',
   inverted: '#FFFFFF',
 };
+
+const siteUrl = () => process.env.FRONTEND_URL || 'http://localhost:3000';
 
 interface LayoutProps {
   preview: string;
@@ -153,19 +155,15 @@ export function WorkeraLayout({
                 margin: '0 0 8px 0',
               }}
             >
-              © {new Date().getFullYear()} Workera · Enterprise AI Recruitment
+              Sent with Workera
             </Text>
             <Text style={{ fontSize: 12, margin: 0 }}>
-              <Link href="{{privacyUrl}}" style={{ color: WORKERA_PALETTE.muted, textDecoration: 'none' }}>
+              <Link href={`${siteUrl()}/privacy`} style={{ color: WORKERA_PALETTE.muted, textDecoration: 'none' }}>
                 Privacy
               </Link>
               <span style={{ color: WORKERA_PALETTE.stroke, padding: '0 8px' }}>·</span>
-              <Link href="{{termsUrl}}" style={{ color: WORKERA_PALETTE.muted, textDecoration: 'none' }}>
+              <Link href={`${siteUrl()}/terms`} style={{ color: WORKERA_PALETTE.muted, textDecoration: 'none' }}>
                 Terms
-              </Link>
-              <span style={{ color: WORKERA_PALETTE.stroke, padding: '0 8px' }}>·</span>
-              <Link href="{{unsubscribeUrl}}" style={{ color: WORKERA_PALETTE.muted, textDecoration: 'none' }}>
-                Unsubscribe
               </Link>
             </Text>
           </Section>

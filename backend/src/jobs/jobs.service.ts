@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ActivityFeedService } from '../activity-feed/activity-feed.service';
 import { ActivityType, ApplicationForm, Job, JobStatus } from '../database/entities';
+import { JobBoardsService } from '../job-boards/job-boards.service';
 import { HeadcountService } from '../requisitions/headcount.service';
 import { RecruitmentFormsService } from '../integrations/recruitment-forms.service';
 
@@ -16,6 +17,7 @@ export class JobsService {
     private forms: RecruitmentFormsService,
     private activity: ActivityFeedService,
     private headcount: HeadcountService,
+    private boards: JobBoardsService,
   ) {}
 
   createJob(tenantId: string, fields: Partial<Job>): Promise<Job> {
@@ -56,18 +58,21 @@ export class JobsService {
     for (const [key, value] of Object.entries(updates)) {
       if (value !== undefined) (job as any)[key] = value;
     }
-    return this.jobRepository.save(job);
+    const saved = await this.jobRepository.save(job);
+    this.boards.jobChanged(id);
+    return saved;
   }
 
+  /** `channels` are the job boards it goes to; without them, the ones the company uses by default. */
   async postJob(
     id: string,
     tenantId: string,
-    channels: string[] = [],
+    channels?: string[],
     userId?: string,
   ): Promise<Job> {
     const job = await this.requireJob(id, tenantId);
     job.status = JobStatus.POSTED;
-    job.channels = channels;
+    job.channels = channels ?? (await this.boards.automatic(tenantId));
     job.postedAt = job.postedAt || new Date();
     job.closedAt = null;
     await this.jobRepository.manager.transaction(async (manager) => {
@@ -77,6 +82,7 @@ export class JobsService {
     // A published job must always have somewhere to apply.
     await this.forms.ensureFormForJob(job);
     await this.log(ActivityType.JOB_POSTED, job, 'was published');
+    this.boards.jobChanged(id);
     return this.requireJob(id, tenantId);
   }
 
@@ -86,6 +92,7 @@ export class JobsService {
     job.closedAt = new Date();
     const saved = await this.jobRepository.save(job);
     await this.log(ActivityType.JOB_CLOSED, job, 'was closed');
+    this.boards.jobChanged(id);
     return saved;
   }
 
@@ -111,6 +118,8 @@ export class JobsService {
     if (applicants > 0) {
       throw new ConflictException('This job has applicants. Close it instead of deleting it.');
     }
+    // Afterwards nothing here would remember where it was posted.
+    await this.boards.sync(id, true);
     await this.jobRepository.manager.transaction(async (manager) => {
       await manager.update(ApplicationForm, { jobId: id }, { jobId: null, isActive: false });
       await manager.remove(job);

@@ -4,6 +4,10 @@ import { DataSource } from 'typeorm';
 import * as request from 'supertest';
 import { Client } from 'pg';
 
+// The tests wipe their database, so they never fall back to the server the app itself uses.
+if (!process.env.E2E_DB_PORT) {
+  throw new Error('Set E2E_DB_PORT to the port of a disposable PostgreSQL server');
+}
 // One database per Jest worker, so spec files can run side by side.
 const dbName = `${process.env.E2E_DB_NAME || 'workera_e2e'}_${process.env.JEST_WORKER_ID || 1}`;
 if (!/e2e|test/.test(dbName)) {
@@ -15,13 +19,22 @@ Object.assign(process.env, {
   AUTO_SEED: 'false',
   DB_TYPE: 'postgres',
   DB_HOST: process.env.E2E_DB_HOST || '127.0.0.1',
-  DB_PORT: process.env.E2E_DB_PORT || '5432',
+  DB_PORT: process.env.E2E_DB_PORT,
   DB_USERNAME: process.env.E2E_DB_USERNAME || 'postgres',
   DB_PASSWORD: process.env.E2E_DB_PASSWORD || 'postgres',
   DB_NAME: dbName,
   JWT_SECRET: 'e2e-only-secret',
   RATE_LIMIT_DISABLED: 'true',
-  // Never send real mail or call a paid model from a test run.
+  // Never send real mail, call a paid model or use real accounts from a test run,
+  // whatever backend/.env holds.
+  CLOUDFLARE_ACCOUNT_ID: '',
+  CLOUDFLARE_API_TOKEN: '',
+  GOOGLE_CLIENT_ID: '',
+  GOOGLE_CLIENT_SECRET: '',
+  GOOGLE_INDEXING_KEY_FILE: '',
+  ZOOM_ACCOUNT_ID: '',
+  ZOOM_CLIENT_ID: '',
+  ZOOM_CLIENT_SECRET: '',
   RESEND_API_KEY: '',
   SMTP_HOST: '',
   NVIDIA_NIM_API_KEY: '',
@@ -39,6 +52,8 @@ export interface Harness {
   app: NestExpressApplication;
   db: DataSource;
   otpFor(email: string): string;
+  /** What an invited person has to send to choose a password. */
+  invitationFor(email: string): { email: string; token: string };
   http(): ReturnType<typeof request>;
   registerCompany(name: string, email: string): Promise<{ token: string; user: any }>;
   registerCandidate(tenantId: string, email: string): Promise<{ token: string; candidate: any }>;
@@ -59,6 +74,8 @@ async function ensureDatabase() {
   await client.connect();
   const { rowCount } = await client.query('select 1 from pg_database where datname = $1', [dbName]);
   if (!rowCount) await client.query(`create database "${dbName}"`);
+  // As on many computers, the database's own time zone is not the one the app runs in.
+  await client.query(`alter database "${dbName}" set timezone to 'Asia/Calcutta'`);
   await client.end();
 }
 
@@ -76,11 +93,21 @@ export async function startHarness(): Promise<Harness> {
       return { success: true };
     });
 
+  const invitations = new Map<string, string>();
+  jest
+    .spyOn(app.get(WorkeraEmailService) as any, 'sendInvitation')
+    .mockImplementation(async (...args: any[]) => {
+      invitations.set(String(args[0]).toLowerCase(), args[1].inviteUrl.split('#')[1]);
+      return { success: true };
+    });
+
   await app.init();
   const db = app.get(DataSource);
   await db.synchronize(true);
 
   const http = () => request(app.getHttpServer());
+  const invitationFor = (email: string) =>
+    Object.fromEntries(new URLSearchParams(invitations.get(email.toLowerCase()))) as { email: string; token: string };
   const otpFor = (email: string) => codes.get(email.toLowerCase());
 
   return {
@@ -88,6 +115,7 @@ export async function startHarness(): Promise<Harness> {
     db,
     http,
     otpFor,
+    invitationFor,
     async registerCompany(name, email) {
       await http()
         .post('/users/otp/request-register')

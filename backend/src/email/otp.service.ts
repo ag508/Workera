@@ -1,5 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import { createHash, randomInt, timingSafeEqual } from 'crypto';
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThan } from 'typeorm';
 import { Otp, OtpPurpose } from '../database/entities/otp.entity';
@@ -73,6 +73,22 @@ export class OTPService implements OnModuleDestroy {
       );
     }
     return { success: true, expiresIn: this.OTP_EXPIRY_MINUTES * 60 };
+  }
+
+  /** A long code for a link in an invitation, which has to work for days. */
+  async createInvitation(email: string, days: number): Promise<string> {
+    const code = randomBytes(32).toString('hex');
+    const address = email.toLowerCase();
+    await this.otpRepo.delete({ email: address, purpose: 'invitation' });
+    await this.otpRepo.save(
+      this.otpRepo.create({
+        email: address,
+        purpose: 'invitation',
+        code: this.hash(address, code),
+        expiresAt: new Date(Date.now() + days * 86400000),
+      }),
+    );
+    return code;
   }
 
   async verifyOTP(

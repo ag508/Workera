@@ -18,6 +18,9 @@ export function databaseOptions(): DataSourceOptions {
     password: env.DB_PASSWORD || 'postgres',
     database: env.DB_NAME || 'workera',
     ssl: env.DB_SSL === 'true',
+    // Times set by the database and times set by the app are only comparable in one zone,
+    // and the database server may be configured for another.
+    extra: { options: `-c timezone=${Intl.DateTimeFormat().resolvedOptions().timeZone}` },
     entities: allEntities,
     // A missing id must fail, not silently match the first row in the table.
     invalidWhereValuesBehavior: { undefined: 'throw' },

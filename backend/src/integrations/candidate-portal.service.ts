@@ -1,3 +1,4 @@
+import { readPlace } from '../job-boards/place';
 import {
   BadRequestException,
   ConflictException,
@@ -207,7 +208,7 @@ export class CandidatePortalService {
     this.logger.log(`Candidate ${candidateId} completed onboarding`);
 
     // Send welcome email
-    const portalUrl = process.env.FRONTEND_URL || 'http://localhost:3000/portal';
+    const portalUrl = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/portal`;
     try {
       await this.emailService.sendWelcomeCandidate(
         savedCandidate.email,
@@ -525,11 +526,16 @@ export class CandidatePortalService {
   /**
    * Get job details
    */
-  async getJobDetails(jobId: string): Promise<Job> {
-    const job = await this.jobRepository.findOneBy({ id: jobId, status: JobStatus.POSTED });
-    if (!job) throw new NotFoundException('Job not found');
+  async getJobDetails(jobId: string) {
+    const found = await this.jobRepository.findOne({
+      where: { id: jobId, status: JobStatus.POSTED },
+      relations: { tenant: true },
+    });
+    if (!found) throw new NotFoundException('Job not found');
     await this.jobRepository.increment({ id: jobId }, 'viewCount', 1);
-    return job;
+    const { tenant, ...job } = found;
+    // Search engines want the parts of an address, not one line.
+    return { ...job, place: readPlace(job.location, tenant.settings?.jobBoards?.country) };
   }
 
   /**

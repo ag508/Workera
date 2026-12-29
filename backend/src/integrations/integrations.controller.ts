@@ -4,21 +4,17 @@ import {
   Controller,
   Delete,
   Get,
-  Header,
   HttpCode,
   Param,
   ParseEnumPipe,
   Post,
-  Query,
 } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { IsNotEmpty, IsOptional, IsString, Matches, ValidateNested } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, ValidateNested } from 'class-validator';
 import { AuthUser, CurrentUser } from '../auth/decorators/current-user.decorator';
-import { Public } from '../auth/decorators/public.decorator';
 import { Roles, UserRole } from '../common/decorators/roles.decorator';
 import { ConnectionsService, Provider } from './connections.service';
 import { GoogleCalendarService } from './google-calendar.service';
-import { JobFeedService } from './job-feed.service';
 import { ZoomService } from './zoom.service';
 
 export class ZoomSettingsDto {
@@ -42,10 +38,6 @@ export class GoogleCompleteDto {
   @IsString() @IsNotEmpty() state: string;
 }
 
-export class FeedQueryDto {
-  @IsOptional() @Matches(/^[\w-]{1,40}$/) source?: string;
-}
-
 const PROVIDERS = { zoom: 'zoom', googleCalendar: 'googleCalendar' };
 
 @Controller('integrations')
@@ -54,16 +46,7 @@ export class IntegrationsController {
     private readonly connections: ConnectionsService,
     private readonly google: GoogleCalendarService,
     private readonly zoom: ZoomService,
-    private readonly feed: JobFeedService,
   ) {}
-
-  /** For job boards. `source` marks the applications that come through this copy of the feed. */
-  @Public()
-  @Get('jobs/feed/:company')
-  @Header('Content-Type', 'application/xml; charset=utf-8')
-  jobFeed(@Param('company') company: string, @Query() { source }: FeedQueryDto) {
-    return this.feed.xml(company, source);
-  }
 
   @Get('status')
   async status(@CurrentUser() user: AuthUser) {

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { api, codeFor, PASSWORD, RESUME, toast, unique, visitor, watch } from './helpers';
+import { api, codeFor, invitationFor, PASSWORD, RESUME, toast, unique, visitor, watch } from './helpers';
 
 /** The whole reason the product exists: from an empty account to a hired person. */
 test('a company goes from registration to a signed offer', async ({ page, browser }) => {
@@ -67,17 +67,10 @@ test('a company goes from registration to a signed offer', async ({ page, browse
   const samHealthy = watch(sam);
   let requisition = '';
   await test.step('the manager chooses a password and requests a position', async () => {
-    await sam.goto('/forgot-password');
-    await sam.getByLabel('Work email').fill(manager);
-    await sam.getByRole('button', { name: 'Send me a code' }).click();
-    await expect(sam.getByLabel('New password')).toBeVisible();
-    await sam.getByLabel('Code').fill(await codeFor(manager));
-    await sam.getByLabel('New password').fill(PASSWORD);
-    await sam.getByRole('button', { name: 'Set password' }).click();
-    await expect(sam.getByText('Your new password is set')).toBeVisible();
-    await sam.getByLabel('Work email').fill(manager);
+    await sam.goto(await invitationFor(manager));
+    await expect(sam.getByText(`You will sign in with ${manager}.`)).toBeVisible();
     await sam.getByLabel('Password').fill(PASSWORD);
-    await sam.getByRole('button', { name: 'Sign in' }).click();
+    await sam.getByRole('button', { name: 'Start' }).click();
     await expect(sam.getByRole('heading', { name: /, Sam/ })).toBeVisible();
 
     await sam.goto('/dashboard/requisitions/new');

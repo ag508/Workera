@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { StageMark } from '@/components/brand/ribbon';
+import { WaitingApplications } from '@/components/domain/job-boards';
 import { Button } from '@/components/ui/button';
 import { Empty, Load, Pages, RowLink, Table } from '@/components/ui/display';
 import { Filter, SearchBox } from '@/components/ui/form';
@@ -10,7 +11,7 @@ import { Menu } from '@/components/ui/overlay';
 import { team } from '@/lib/api/team';
 import type { ApplicationStatus } from '@/lib/api/types';
 import { formatDay, fullName, plural } from '@/lib/format';
-import { APPLICATION_LABEL, sourceLabel } from '@/lib/labels';
+import { APPLICATION_LABEL, SOURCE_CHOICES, sourceLabel } from '@/lib/labels';
 import { choices } from '@/lib/forms';
 import { useAction, useParam } from '@/lib/query';
 import { useCan } from '@/lib/session';
@@ -23,9 +24,11 @@ export function Applicants({ jobId: fixedJob }: { jobId?: string }) {
   const [status, setStatus] = useParam('status');
   const [search, setSearch] = useParam('q');
   const [job, setJob] = useParam('job');
+  const [source, setSource] = useParam('source');
+  const [sort, setSort] = useParam('sort', 'newest');
   const [page, setPage] = useParam('page', '1');
   const [selected, setSelected] = useState<string[]>([]);
-  const filters = { jobId: fixedJob || job, status, search, page: Number(page), limit: PAGE };
+  const filters = { jobId: fixedJob || job, status, source, sort, search, page: Number(page), limit: PAGE };
   const query = useQuery({ queryKey: ['applications', filters], queryFn: () => team.applications.list(filters), placeholderData: (old) => old });
   const jobs = useQuery({ queryKey: ['jobs'], queryFn: team.jobs.list, enabled: !fixedJob });
   const move = useAction(({ ids, to }: { ids: string[]; to: ApplicationStatus }) => team.applications.moveMany(ids, to), {
@@ -38,10 +41,13 @@ export function Applicants({ jobId: fixedJob }: { jobId?: string }) {
 
   return (
     <>
+      <WaitingApplications />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <SearchBox value={search} onSearch={setSearch} placeholder="Find by name or email" />
         <Filter label="Stage" value={status} onChange={setStatus} choices={[{ value: '', label: 'Every stage' }, ...choices(APPLICATION_LABEL)]} />
         {!fixedJob && <Filter label="Job" value={job} onChange={setJob} choices={[{ value: '', label: 'Every job' }, ...(jobs.data || []).map((j) => ({ value: j.id, label: j.title }))]} />}
+        <Filter label="Came from" value={source} onChange={setSource} choices={[{ value: '', label: 'Every source' }, ...SOURCE_CHOICES.map((value) => ({ value, label: sourceLabel(value) }))]} />
+        <Filter label="Order" value={sort} onChange={setSort} choices={[{ value: 'newest', label: 'Newest first' }, { value: 'match', label: 'Best match first' }]} />
         {picked.length > 0 && (
           <div className="ml-auto flex items-center gap-3">
             <span className="text-slate">{picked.length} selected</span>
@@ -57,8 +63,8 @@ export function Applicants({ jobId: fixedJob }: { jobId?: string }) {
       <Load
         query={query}
         empty={(d) => d.data.length === 0 && (
-          status || search || job
-            ? <Empty title="No one matches these filters" action={<Button look="secondary" onClick={() => { setStatus(''); setSearch(''); setJob(''); }}>Show everyone</Button>} />
+          status || search || job || source
+            ? <Empty title="No one matches these filters" action={<Button look="secondary" onClick={() => { setStatus(''); setSearch(''); setJob(''); setSource(''); }}>Show everyone</Button>} />
             : <Empty title="No applicants yet">People who apply on your careers page appear here. You can also add a candidate to a job from their profile.</Empty>
         )}
       >

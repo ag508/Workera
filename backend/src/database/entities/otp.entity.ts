@@ -10,7 +10,8 @@ export type OtpPurpose =
   | 'login'
   | 'register'
   | 'password-reset'
-  | 'email-verification';
+  | 'email-verification'
+  | 'invitation';
 
 @Entity('otps')
 @Index(['email', 'purpose'])

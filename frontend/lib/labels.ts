@@ -103,8 +103,18 @@ const SOURCES: Record<string, string> = {
   portal: 'Candidate portal',
   recruiter: 'Added by the team',
   linkedin: 'LinkedIn',
+  google: 'Google',
+  indeed: 'Indeed',
+  naukri: 'Naukri',
+  foundit: 'foundit',
+  ziprecruiter: 'ZipRecruiter',
+  talent: 'Talent.com',
+  telegram: 'Telegram',
+  email: 'Email',
   feed: 'Job feed',
   unknown: 'Not recorded',
 };
+/** The places people are asked about most, for the filter. */
+export const SOURCE_CHOICES = ['careers', 'portal', 'recruiter', 'linkedin', 'indeed', 'naukri', 'foundit', 'shine', 'google', 'telegram', 'adzuna', 'jooble', 'talent', 'careerjet', 'ziprecruiter', 'email', 'referral'];
 export const sourceLabel = (source: string) =>
   SOURCES[source] || source.charAt(0).toUpperCase() + source.slice(1).replace(/[_-]/g, ' ');

@@ -31,8 +31,8 @@ describe('requisitions', () => {
     }
     await h
       .http()
-      .post('/users/otp/reset-password')
-      .send({ email, otpCode: h.otpFor(email), newPassword: PASSWORD })
+      .post('/users/invitation/accept')
+      .send({ ...h.invitationFor(email), password: PASSWORD })
       .expect(200);
     const login = await h.http().post('/users/login').send({ email, password: PASSWORD });
     people[name] = { id, token: login.body.accessToken };

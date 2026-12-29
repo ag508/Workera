@@ -13,6 +13,7 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import { UsersService } from './users.service';
 import {
+  AcceptInvitationDto,
   ChangePasswordDto,
   EmailDto,
   InviteUserDto,
@@ -94,6 +95,15 @@ export class UsersController {
     return this.usersService.resetPasswordWithOTP(dto);
   }
 
+  /** From the link in an invitation. Signs the person in. */
+  @Public()
+  @LoginLimit()
+  @Post('invitation/accept')
+  @HttpCode(HttpStatus.OK)
+  acceptInvitation(@Body() dto: AcceptInvitationDto) {
+    return this.usersService.acceptInvitation(dto);
+  }
+
   // ---- My account -------------------------------------------------------------
 
   @Get('me')
@@ -166,7 +176,7 @@ export class UsersController {
   @Roles(UserRole.ADMIN)
   @Post('invite')
   invite(@CurrentUser() user: AuthUser, @Body() dto: InviteUserDto) {
-    return this.usersService.invite(user.tenantId, dto);
+    return this.usersService.invite(user, dto);
   }
 
   @Roles(UserRole.ADMIN)

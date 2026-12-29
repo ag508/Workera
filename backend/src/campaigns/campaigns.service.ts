@@ -156,15 +156,17 @@ export class CampaignsService implements OnModuleInit {
 
   async pause(id: string, tenantId: string) {
     await this.get(id, tenantId);
-    await this.move(id, [SENDING], { status: PAUSED }, 'paused');
+    await this.move(id, [SCHEDULED, SENDING], { status: PAUSED }, 'paused');
     return this.get(id, tenantId);
   }
 
   async resume(id: string, tenantId: string) {
-    await this.get(id, tenantId);
+    const { totalRecipients } = await this.get(id, tenantId);
     this.requireEmail();
-    await this.move(id, [PAUSED], { status: SENDING }, 'resumed');
-    this.run(id);
+    // One that was paused before it began waits for its time again, or starts now if that has passed.
+    await this.move(id, [PAUSED], { status: totalRecipients ? SENDING : SCHEDULED }, 'resumed');
+    if (totalRecipients) this.run(id);
+    else await this.tick();
     return this.get(id, tenantId);
   }
 

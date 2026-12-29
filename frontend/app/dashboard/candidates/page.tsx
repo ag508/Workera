@@ -176,8 +176,7 @@ function ImportDialog({ open, onClose }: { open: boolean; onClose: () => void })
             skills: splitList((r.skills || '').replace(/;/g, ',')),
           }));
           if (!rows.length) throw new Error('This file has no rows below its header.');
-          const bad = rows.findIndex((r) => !r.email || !r.firstName);
-          if (bad >= 0) throw new Error(`Row ${bad + 2} has no ${rows[bad].email ? 'first name' : 'email'}. The first row must name the columns.`);
+          if (!rows.some((r) => r.email)) throw new Error('No email addresses found. The first row must name the columns, one of them "email".');
           await run.mutateAsync(rows);
         }}
       >

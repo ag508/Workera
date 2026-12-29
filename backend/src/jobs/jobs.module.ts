@@ -7,6 +7,7 @@ import { ApplicantSearchService } from './applicant-search.service';
 import { AiModule } from '../ai/ai.module';
 import { ActivityFeedModule } from '../activity-feed/activity-feed.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
+import { JobBoardsModule } from '../job-boards/job-boards.module';
 import { HeadcountModule } from '../requisitions/headcount.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 
@@ -18,6 +19,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     IntegrationsModule,
     ActivityFeedModule,
     HeadcountModule,
+    JobBoardsModule,
   ],
   controllers: [JobsController],
   providers: [JobsService, ApplicantSearchService],

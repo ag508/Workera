@@ -108,7 +108,8 @@ const AREAS: { value: string; label: string; scene: ReactNode; features: [string
     ['Drafted descriptions', 'Start from a written draft and make it yours.'],
     ['Your own questions', 'Text, numbers, dates, choices and files, required or not, for each job.'],
     ['Links that remember', 'One link for each place you share a job, so you know what works.'],
-    ['Job feed', 'Job boards and search engines can read your open jobs by themselves.'],
+    ['Job boards', 'Choose where a job goes when you publish it. Changes follow, and closing it takes it down.'],
+    ['Applications in one place', 'What job boards send to your mailbox becomes an applicant, sorted by match if you like.'],
     ['Copy, close, reopen', 'Hiring for the same role again takes a minute.'],
   ] },
   { value: 'people', label: 'Candidates', scene: <ProfileScene />, features: [

@@ -14,6 +14,7 @@ import {
   Resume,
   StoredFile,
 } from '../database/entities';
+import { InboundApplication } from '../database/entities/inbound-application.entity';
 import { MeetingsService } from '../integrations/meetings.service';
 
 const yearsAgo = (years: number) => {
@@ -158,6 +159,17 @@ export class GDPRService {
       await manager.delete(Resume, { candidateId });
       await manager.delete(CampaignRecipient, { candidateId });
       await manager.delete(Candidate, { id: candidateId });
+    }
+
+    // Applications from job boards that nobody has looked at yet.
+    const waiting = await manager
+      .createQueryBuilder(InboundApplication, 'inbound')
+      .where('inbound.tenantId = :tenantId', { tenantId })
+      .andWhere(`LOWER(inbound.person ->> 'email') = LOWER(:email)`, { email })
+      .getMany();
+    if (waiting.length) {
+      await manager.delete(StoredFile, { id: In(waiting.map((w) => w.fileId).filter(Boolean)), tenantId });
+      await manager.delete(InboundApplication, { id: In(waiting.map((w) => w.id)) });
     }
 
     const messageIds = (await this.messages(manager, email, tenantId)).map((m) => m.id);

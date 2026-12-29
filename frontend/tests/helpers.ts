@@ -8,17 +8,22 @@ export const PASSWORD = 'correct-horse-9';
 export const unique = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 /** The backend prints one-time codes in development, where no email is sent. */
-export async function codeFor(email: string): Promise<string> {
+export const codeFor = (email: string) => fromLog(`Code for ${email} `, /: (\d{6})/);
+
+/** The path of the link in an invitation. */
+export const invitationFor = (email: string) => fromLog(`Invitation for ${email}: `, /(\/invitation#[\w=&%.+-]+)/);
+
+async function fromLog(line: string, pattern: RegExp): Promise<string> {
   const log = process.env.WORKERA_LOG;
   if (!log) throw new Error('Set WORKERA_LOG to the file with the output of the development backend');
-  let code: string | undefined;
+  let found: string | undefined;
   await expect
     .poll(() => {
-      code = readFileSync(log, 'utf8').split('\n').filter((l) => l.includes(`Code for ${email} `)).at(-1)?.match(/: (\d{6})/)?.[1];
-      return code;
-    }, { message: `a code for ${email}` })
+      found = readFileSync(log, 'utf8').split('\n').filter((l) => l.includes(line)).at(-1)?.match(pattern)?.[1];
+      return found;
+    }, { message: `"${line}" in the log` })
     .toBeTruthy();
-  return code!;
+  return found!;
 }
 
 export async function api<R = Json>(path: string, token?: string, body?: unknown, method = body ? 'POST' : 'GET'): Promise<R> {

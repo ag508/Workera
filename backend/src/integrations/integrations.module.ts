@@ -20,7 +20,6 @@ import { ConnectionsService } from './connections.service';
 import { FormsController } from './forms.controller';
 import { GoogleCalendarService } from './google-calendar.service';
 import { IntegrationsController } from './integrations.controller';
-import { JobFeedService } from './job-feed.service';
 import { MeetingsService } from './meetings.service';
 import { RecruitmentFormsService } from './recruitment-forms.service';
 import { ZoomService } from './zoom.service';
@@ -48,7 +47,6 @@ import { ZoomService } from './zoom.service';
     CandidatePortalService,
     ConnectionsService,
     GoogleCalendarService,
-    JobFeedService,
     MeetingsService,
     RecruitmentFormsService,
     ZoomService,

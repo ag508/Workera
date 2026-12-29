@@ -30,11 +30,14 @@ export default async function PublicJobPage({ params, searchParams }: Props) {
   const { source } = await searchParams;
   const apply = <ButtonLink size="lg" href={applyHref(company.slug, job.id, source)}>Apply for this job</ButtonLink>;
   // Search engines list jobs from this.
+  const remote = job.workModel?.toLowerCase() === 'remote';
+  const { city, state, country } = job.place;
   const schema = {
-    '@context': 'https://schema.org', '@type': 'JobPosting', title: job.title, description: job.description, datePosted: job.postedAt || job.createdAt,
+    '@context': 'https://schema.org', '@type': 'JobPosting', title: job.title, description: job.description.split(/\n{2,}/).map((p) => `<p>${p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>`).join(''), identifier: { '@type': 'PropertyValue', name: company.name, value: job.id }, directApply: true, datePosted: job.postedAt || job.createdAt,
     employmentType: job.employmentType && SCHEMA_TYPE[job.employmentType], hiringOrganization: { '@type': 'Organization', name: company.name, logo: company.logoUrl || undefined },
-    jobLocation: job.location ? { '@type': 'Place', address: job.location } : undefined,
-    jobLocationType: job.workModel?.toLowerCase() === 'remote' ? 'TELECOMMUTE' : undefined,
+    jobLocation: city || country ? { '@type': 'Place', address: { '@type': 'PostalAddress', addressLocality: city, addressRegion: state, addressCountry: country } } : undefined,
+    jobLocationType: remote ? 'TELECOMMUTE' : undefined,
+    applicantLocationRequirements: remote && country ? { '@type': 'Country', name: country } : undefined,
     baseSalary: job.salaryMin ? { '@type': 'MonetaryAmount', currency: job.currency || 'USD', value: { '@type': 'QuantitativeValue', minValue: job.salaryMin, maxValue: job.salaryMax || undefined, unitText: 'YEAR' } } : undefined,
   };
   return (

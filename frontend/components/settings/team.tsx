@@ -41,7 +41,7 @@ export function Team() {
       <Dialog open={inviting} onClose={() => setInviting(false)} title="Invite someone">
         <Form submit="Send invitation" onSubmit={(v) => invite.mutateAsync(v)}>
           <div className="grid gap-5 sm:grid-cols-2"><Input label="First name" name="firstName" autoFocus /><Input label="Last name" name="lastName" /></div>
-          <Input label="Work email" name="email" type="email" hint="They get a code by email and choose a password with it." />
+          <Input label="Work email" name="email" type="email" hint="They get a link by email to choose a password. It works for 7 days; after that, a code from the sign-in page does the same." />
           <RoleField value="recruiter" />
         </Form>
       </Dialog>

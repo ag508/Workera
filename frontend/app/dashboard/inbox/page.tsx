@@ -84,7 +84,7 @@ function Thread({ id, onClose }: { id: string; onClose: () => void }) {
               <div className="flex">
                 <IconButton label={m.starred ? 'Remove star' : 'Star'} onClick={() => star.mutate(id)}><Star className={cn(m.starred && 'fill-green text-green')} /></IconButton>
                 <IconButton label={m.archived ? 'Move to inbox' : 'Archive'} onClick={() => archive.mutate(!m.archived)}>{m.archived ? <ArchiveRestore /> : <Archive />}</IconButton>
-                <Confirm title="Delete this conversation?" body="It is removed with all its replies." confirm="Delete" onConfirm={() => remove.mutateAsync()} trigger={(ask) => <IconButton label="Delete" onClick={ask}><Trash2 /></IconButton>} />
+                <Confirm title="Delete this conversation?" body="It leaves your inbox. The other person keeps their copy, and it comes back if they write again." confirm="Delete" onConfirm={() => remove.mutateAsync()} trigger={(ask) => <IconButton label="Delete" onClick={ask}><Trash2 /></IconButton>} />
               </div>
             </div>
             <ol className="my-7 grid gap-5">

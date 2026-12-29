@@ -8,6 +8,7 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -77,9 +78,10 @@ export class BulkImportDto {
   @IsArray()
   @ArrayNotEmpty()
   @ArrayMaxSize(1000)
-  @ValidateNested({ each: true })
-  @Type(() => ImportCandidateDto)
-  candidates: ImportCandidateDto[];
+  /** As sent: each row is checked by itself while importing. */
+  @Transform(({ obj }) => obj.candidates)
+  @IsObject({ each: true })
+  candidates: object[];
 }
 
 export class CandidateIdsDto {

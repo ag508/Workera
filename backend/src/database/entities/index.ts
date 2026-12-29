@@ -19,3 +19,5 @@ export { Otp, OtpPurpose } from './otp.entity';
 // Requisition Management Entities
 export * from './requisitions';
 export * from './candidate-embedding.entity';
+export * from './job-posting.entity';
+export * from './inbound-application.entity';

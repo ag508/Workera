@@ -1,12 +1,9 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 import { render as renderReactEmail } from '@react-email/render';
-import * as React from 'react';
-import { EMAIL_TEMPLATES, EmailTemplateId } from './email-templates';
-import { REACT_EMAIL_TEMPLATES } from './react-templates';
-import { ResendTemplatesService } from './resend-templates.service';
+import * as templates from './react-templates';
 
 /** Minimal HTML→text for email plaintext alternatives. */
 function htmlToPlainText(html: string): string {
@@ -47,14 +44,8 @@ export interface SendEmailOptions {
 const unsubscribeHeaders = ({ unsubscribeUrl }: SendEmailOptions): Record<string, string> =>
   unsubscribeUrl ? { 'List-Unsubscribe': `<${unsubscribeUrl}>` } : {};
 
-export interface SendTemplateEmailOptions {
-  to: string | string[];
-  templateId: EmailTemplateId;
-  data: Record<string, any>;
-  cc?: string | string[];
-  bcc?: string | string[];
-  attachments?: SendEmailOptions['attachments'];
-}
+type Data<T extends (data: any) => unknown> = Parameters<T>[0];
+type Result = Promise<{ success: boolean; messageId?: string; error?: string }>;
 
 type Provider = 'resend' | 'smtp' | 'none';
 
@@ -68,11 +59,7 @@ export class WorkeraEmailService {
     return this.provider !== 'none';
   }
 
-  constructor(
-    private configService: ConfigService,
-    @Optional()
-    private readonly resendTemplates?: ResendTemplatesService,
-  ) {
+  constructor(private configService: ConfigService) {
     this.initializeProvider();
   }
 
@@ -111,7 +98,10 @@ export class WorkeraEmailService {
     const user = this.configService.get<string>('SMTP_USER') || this.configService.get<string>('SMTP_FROM');
     const pass = this.configService.get<string>('SMTP_PASSWORD');
 
-    if (!host || !user || !pass) {
+    // For a test mailbox on this computer, which has neither accounts nor encryption.
+    const plain = this.configService.get<string>('SMTP_TLS') === 'false';
+
+    if (!host || (!plain && (!user || !pass))) {
       this.logger.warn('SMTP not configured. Emails will be logged but not sent.');
       this.logger.warn(`Missing: ${!host ? 'SMTP_HOST ' : ''}${!user ? 'SMTP_USER/SMTP_FROM ' : ''}${!pass ? 'SMTP_PASSWORD' : ''}`);
       return false;
@@ -124,8 +114,9 @@ export class WorkeraEmailService {
         host,
         port: smtpPort,
         secure, // true for 465 (implicit TLS), false for 587 (STARTTLS)
-        auth: { user, pass },
-        requireTLS: !secure, // STARTTLS when not secure
+        auth: user && pass ? { user, pass } : undefined,
+        requireTLS: !secure && !plain, // STARTTLS when not secure
+        ignoreTLS: plain,
         tls: {
           rejectUnauthorized: false, // Accept self-signed/wildcard certs
           minVersion: 'TLSv1.2',
@@ -306,158 +297,6 @@ export class WorkeraEmailService {
     }
   }
 
-  /**
-   * Send email using a template
-   */
-  async sendTemplateEmail(options: SendTemplateEmailOptions): Promise<{ success: boolean; messageId?: string; error?: string }> {
-    const template = EMAIL_TEMPLATES[options.templateId];
-
-    if (!template) {
-      return { success: false, error: `Template not found: ${options.templateId}` };
-    }
-
-    const data = {
-      ...options.data,
-      privacyUrl: options.data.privacyUrl || 'https://workera.ai/privacy',
-      termsUrl: options.data.termsUrl || 'https://workera.ai/terms',
-      unsubscribeUrl: options.data.unsubscribeUrl || 'https://workera.ai/unsubscribe',
-    };
-
-    // Interpolate subject locally (Resend templates don't carry the subject).
-    const subject = this.interpolate(template.subject, data);
-
-    // Fast path: Resend provider + a synced Resend template ID → send via the
-    // stored template (Resend renders server-side using its own engine).
-    const resendId =
-      this.provider === 'resend' && this.resendTemplates?.isReady()
-        ? this.resendTemplates.getTemplateId(options.templateId)
-        : null;
-
-    if (this.provider === 'resend' && this.resend && resendId) {
-      return this.sendViaResendTemplate({
-        to: options.to,
-        cc: options.cc,
-        bcc: options.bcc,
-        subject,
-        templateId: resendId,
-        variables: data,
-        attachments: options.attachments,
-      });
-    }
-
-    // Fallback: render the React-Email template locally (branded design).
-    // If no React template exists for this ID, fall back to legacy HTML.
-    let htmlContent: string;
-    const reactTmpl = (REACT_EMAIL_TEMPLATES as any)[options.templateId];
-    if (reactTmpl) {
-      try {
-        const raw = await renderReactEmail(
-          React.createElement(reactTmpl.Component, {}),
-          { pretty: false },
-        );
-        htmlContent = this.interpolate(raw, data);
-      } catch (err) {
-        this.logger.warn(
-          `React render failed for ${options.templateId}, using legacy HTML: ${(err as Error).message}`,
-        );
-        htmlContent = this.interpolate(template.htmlContent, data);
-        htmlContent = htmlContent.replace(
-          /{{#if (\w+)}}([\s\S]*?){{\/if}}/g,
-          (_m, variable, content) => (data[variable] ? content : ''),
-        );
-      }
-    } else {
-      htmlContent = this.interpolate(template.htmlContent, data);
-      htmlContent = htmlContent.replace(
-        /{{#if (\w+)}}([\s\S]*?){{\/if}}/g,
-        (_m, variable, content) => (data[variable] ? content : ''),
-      );
-    }
-
-    return this.sendEmail({
-      to: options.to,
-      subject,
-      html: htmlContent,
-      cc: options.cc,
-      bcc: options.bcc,
-      attachments: options.attachments,
-    });
-  }
-
-  private interpolate(text: string, data: Record<string, any>): string {
-    return text.replace(/\{\{\s*([A-Za-z0-9_\.]+)\s*\}\}/g, (_m, key) =>
-      data[key] !== undefined && data[key] !== null ? String(data[key]) : '',
-    );
-  }
-
-  private async sendViaResendTemplate(opts: {
-    to: string | string[];
-    cc?: string | string[];
-    bcc?: string | string[];
-    subject: string;
-    templateId: string;
-    variables: Record<string, any>;
-    attachments?: SendEmailOptions['attachments'];
-  }): Promise<{ success: boolean; messageId?: string; error?: string }> {
-    if (!this.resend) {
-      return { success: false, error: 'Resend client not initialized' };
-    }
-    const sender = this.getSender();
-    const toArray = Array.isArray(opts.to) ? opts.to : [opts.to];
-    const cc = opts.cc ? (Array.isArray(opts.cc) ? opts.cc : [opts.cc]) : undefined;
-    const bcc = opts.bcc ? (Array.isArray(opts.bcc) ? opts.bcc : [opts.bcc]) : undefined;
-
-    // Resend expects string values only; coerce all non-strings.
-    const variables: Record<string, string> = {};
-    for (const [k, v] of Object.entries(opts.variables)) {
-      variables[k] = v === undefined || v === null ? '' : String(v);
-    }
-
-    const attachments = opts.attachments?.map((att) => ({
-      filename: att.filename,
-      content: typeof att.content === 'string' ? att.content : Buffer.from(att.content),
-      contentType: att.contentType,
-    }));
-
-    try {
-      this.logger.log(`📧 Template email: "${opts.subject}" to ${toArray.join(', ')} via Resend template ${opts.templateId}`);
-      const { data, error } = await (this.resend.emails.send as any)({
-        from: `${sender.name} <${sender.email}>`,
-        to: toArray,
-        cc,
-        bcc,
-        subject: opts.subject,
-        replyTo: sender.email,
-        template: {
-          id: opts.templateId,
-          variables,
-        },
-        attachments,
-        headers: {
-          'X-Mailer': 'Workera/1.0',
-          'List-Unsubscribe': `<mailto:${sender.email}?subject=unsubscribe>`,
-          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-        },
-      });
-      if (error) {
-        this.logger.error(`❌ Resend template send failed: ${error.message}`);
-        return { success: false, error: error.message };
-      }
-      this.logger.log(`✅ Template email sent via Resend: ${data?.id}`);
-      return { success: true, messageId: data?.id };
-    } catch (err: any) {
-      this.logger.error(`❌ Resend template threw: ${err?.message || err}`);
-      return { success: false, error: err?.message || String(err) };
-    }
-  }
-
-  // ============================================================================
-  // CONVENIENCE METHODS
-  // ============================================================================
-
-  /**
-   * Send OTP verification email
-   */
   /** False in development without credentials, where messages are only logged. */
   isReady(): boolean {
     return this.isConfigured;
@@ -479,204 +318,63 @@ export class WorkeraEmailService {
     });
   }
 
-  async sendOTP(email: string, userName: string, otpCode: string, expiryMinutes: number = 10): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'OTP_VERIFICATION',
-      data: { userName, otpCode, expiryMinutes },
-    });
+  // ---- One method per designed email -------------------------------------------------
+
+  sendOTP(email: string, userName: string, otpCode: string, expiryMinutes = 10): Result {
+    return this.send(email, templates.otp({ userName, otpCode, expiryMinutes }));
   }
 
-  /**
-   * Send email verification link
-   */
-  async sendEmailVerification(email: string, userName: string, verificationLink: string, expiryHours: number = 24): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'EMAIL_VERIFICATION',
-      data: { userName, verificationLink, expiryHours },
-    });
+  sendInvitation(email: string, data: Data<typeof templates.invitation>): Result {
+    return this.send(email, templates.invitation(data));
   }
 
-  /**
-   * Send welcome email to recruiter
-   */
-  async sendWelcomeRecruiter(email: string, userName: string, dashboardUrl: string): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'WELCOME_RECRUITER',
-      data: { userName, dashboardUrl },
-    });
+  sendWelcomeRecruiter(email: string, userName: string, dashboardUrl: string): Result {
+    return this.send(email, templates.welcomeRecruiter({ userName, dashboardUrl }));
   }
 
-  /**
-   * Send welcome email to candidate
-   */
-  async sendWelcomeCandidate(email: string, userName: string, portalUrl: string): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'WELCOME_CANDIDATE',
-      data: { userName, portalUrl },
-    });
+  sendWelcomeCandidate(email: string, userName: string, portalUrl: string): Result {
+    return this.send(email, templates.welcomeCandidate({ userName, portalUrl }));
   }
 
-  /**
-   * Send application submitted confirmation
-   */
-  async sendApplicationSubmitted(
+  sendApplicationSubmitted(email: string, data: Data<typeof templates.applicationSubmitted>): Result {
+    return this.send(email, templates.applicationSubmitted(data));
+  }
+
+  sendApplicationStatusUpdate(email: string, data: Data<typeof templates.applicationStatusUpdate>): Result {
+    return this.send(email, templates.applicationStatusUpdate(data));
+  }
+
+  /** `replyTo` is a person at the company, so that an answer reaches someone. */
+  sendInterviewScheduled(
     email: string,
-    data: {
-      candidateName: string;
-      jobTitle: string;
-      companyName: string;
-      applicationId: string;
-      submittedDate: string;
-      responseTime?: string;
-      trackingUrl: string;
-    },
-  ): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'APPLICATION_SUBMITTED',
-      data: { ...data, responseTime: data.responseTime || '5-7 business days' },
-    });
+    data: Omit<Data<typeof templates.interviewScheduled>, 'canReply'>,
+    replyTo?: string,
+  ): Result {
+    return this.send(email, templates.interviewScheduled({ ...data, canReply: !!replyTo }), replyTo);
   }
 
-  /**
-   * Send application status update
-   */
-  async sendApplicationStatusUpdate(
+  sendInterviewReminder(
     email: string,
-    data: {
-      candidateName: string;
-      jobTitle: string;
-      companyName: string;
-      previousStatus: string;
-      newStatus: string;
-      updateDate: string;
-      statusMessage?: string;
-      trackingUrl: string;
-    },
-  ): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'APPLICATION_STATUS_UPDATE',
-      data,
-    });
+    data: Omit<Data<typeof templates.interviewReminder>, 'canReply'>,
+    replyTo?: string,
+  ): Result {
+    return this.send(email, templates.interviewReminder({ ...data, canReply: !!replyTo }), replyTo);
   }
 
-  /**
-   * Send interview scheduled email
-   */
-  async sendInterviewScheduled(
-    email: string,
-    data: {
-      candidateName: string;
-      jobTitle: string;
-      companyName: string;
-      interviewDate: string;
-      interviewTime: string;
-      timezone?: string;
-      interviewType: string;
-      duration: number;
-      interviewers: string;
-      meetingLink?: string;
-      location?: string;
-      notes?: string;
-      calendarLink?: string;
-    },
-  ): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'INTERVIEW_SCHEDULED',
-      data: { ...data, timezone: data.timezone || 'UTC' },
-    });
+  sendNewMessageNotification(email: string, data: Data<typeof templates.newMessage>, replyTo: string): Result {
+    return this.send(email, templates.newMessage(data), replyTo);
   }
 
-  /**
-   * Send interview reminder
-   */
-  async sendInterviewReminder(
-    email: string,
-    data: {
-      candidateName: string;
-      jobTitle: string;
-      companyName: string;
-      interviewDate: string;
-      interviewTime: string;
-      hoursUntil: number;
-      meetingLink?: string;
-      location?: string;
-      interviewers: string;
-    },
-  ): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'INTERVIEW_REMINDER',
-      data,
-    });
+  sendPasswordReset(email: string, userName: string, resetLink: string, expiryHours = 1): Result {
+    return this.send(email, templates.passwordReset({ userName, resetLink, expiryHours }));
   }
 
-  /**
-   * Send new message notification
-   */
-  async sendNewMessageNotification(
-    email: string,
-    data: {
-      recipientName: string;
-      senderName: string;
-      companyName: string;
-      sentAt: string;
-      messagePreview: string;
-      messageUrl: string;
-    },
-  ): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'NEW_MESSAGE',
-      data,
-    });
+  sendOfferLetter(email: string, data: Data<typeof templates.offerLetter>, replyTo: string): Result {
+    return this.send(email, templates.offerLetter(data), replyTo);
   }
 
-  /**
-   * Send password reset email
-   */
-  async sendPasswordReset(email: string, userName: string, resetLink: string, expiryHours: number = 1): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'PASSWORD_RESET',
-      data: { userName, resetLink, expiryHours },
-    });
-  }
-
-  /**
-   * Send offer letter
-   */
-  async sendOfferLetter(
-    email: string,
-    data: {
-      candidateName: string;
-      jobTitle: string;
-      companyName: string;
-      department: string;
-      startDate: string;
-      compensation: string;
-      employmentType: string;
-      location?: string;
-      benefits?: string;
-      responseDeadline: string;
-      offerUrl: string;
-      senderName: string;
-      senderEmail: string;
-    },
-    attachment?: { filename: string; content: Buffer },
-  ): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'OFFER_LETTER',
-      data,
-      attachments: attachment ? [{ ...attachment, contentType: 'application/pdf' }] : undefined,
-    });
+  private async send(to: string, { subject, body }: ReturnType<typeof templates.otp>, replyTo?: string): Result {
+    return this.sendEmail({ to, subject, html: await renderReactEmail(body), replyTo });
   }
 
   /**

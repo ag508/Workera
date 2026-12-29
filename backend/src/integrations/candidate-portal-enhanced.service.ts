@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { CandidateUser } from '../database/entities/candidate-user.entity';
 import { Job, JobStatus } from '../database/entities/job.entity';
-import { FilesService, ResumeUploadDto } from '../files/files.service';
+import { FilesService, hasText, ResumeUploadDto } from '../files/files.service';
 import { AIResumeParserService, ParsedResumeData, jobCriteria } from '../candidates/ai-resume-parser.service';
 export interface CandidateProfile {
   personalInfo: {
@@ -57,9 +57,9 @@ export class CandidatePortalEnhancedService {
   ) {}
 
   /** Reads a resume without storing anything. */
-  async parseResume(upload: ResumeUploadDto): Promise<ParsedResumeData> {
+  async parseResume(upload: ResumeUploadDto): Promise<ParsedResumeData & { readable: boolean }> {
     const { text } = await this.files.readResume(upload);
-    return this.aiResumeParser.parseResumeWithAI(text);
+    return { ...(await this.aiResumeParser.parseResumeWithAI(text)), readable: hasText(text) };
   }
 
   /** Keeps the file on the candidate's account and fills their profile from it. */
@@ -67,14 +67,14 @@ export class CandidatePortalEnhancedService {
     candidateId: string,
     tenantId: string,
     upload: ResumeUploadDto,
-  ): Promise<ParsedResumeData> {
+  ): Promise<ParsedResumeData & { readable: boolean }> {
     const file = await this.files.readResume(upload);
     const parsed = await this.aiResumeParser.parseResumeWithAI(file.text);
     const { manager } = this.candidateUserRepository;
     const stored = await this.files.store(manager, tenantId, file, candidateId);
     await this.candidateUserRepository.update(candidateId, { resumeUrl: `/files/${stored.id}` });
     await this.updateCandidateFromParsedResume(candidateId, tenantId, parsed);
-    return parsed;
+    return { ...parsed, readable: hasText(file.text) };
   }
 
   /**

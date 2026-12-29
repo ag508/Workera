@@ -25,6 +25,9 @@ export interface ResumeFile {
   text: string;
 }
 
+/** A scan or a photo has no text; people can still open it, but nothing can be read from it. */
+export const hasText = (text: string) => (text || '').replace(/\s/g, '').length >= 40;
+
 const MAX_BYTES = 10 * 1024 * 1024;
 
 @Injectable()
@@ -42,6 +45,7 @@ export class FilesService {
     if (content.length > MAX_BYTES) {
       throw new BadRequestException('The resume must be smaller than 10 MB');
     }
+    if (!content.length) throw new BadRequestException('This file is empty');
     const name = upload.fileName.replace(/[^\w.\- ()]/g, '_');
     try {
       if (content.subarray(0, 5).toString('latin1') === '%PDF-') {

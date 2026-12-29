@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { api, codeFor, company, PASSWORD, RESUME, toast, unique, visitor, watch } from './helpers';
+import { api, company, invitationFor, PASSWORD, RESUME, toast, unique, visitor, watch } from './helpers';
 
 test('jobs: write, publish, adapt the form, copy, close and delete', async ({ page, browser }) => {
   const healthy = watch(page);
@@ -181,7 +181,8 @@ test('settings: careers page, profile, password, audit and roles', async ({ page
   // Someone who may only read gets no buttons that would be refused.
   const viewer = `vic-${unique()}@example.com`;
   await api('/users/invite', token, { email: viewer, firstName: 'Vic', lastName: 'Viewer', role: 'viewer' });
-  await api('/users/otp/reset-password', undefined, { email: viewer, otpCode: await codeFor(viewer), newPassword: PASSWORD });
+  const link = new URLSearchParams((await invitationFor(viewer)).split('#')[1]);
+  await api('/users/invitation/accept', undefined, { email: viewer, token: link.get('token'), password: PASSWORD });
   await guest.goto('/dashboard/settings?tab=team');
   await guest.getByLabel('Work email').fill(viewer);
   await guest.getByLabel('Password').fill(PASSWORD);

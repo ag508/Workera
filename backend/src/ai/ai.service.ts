@@ -53,7 +53,7 @@ export class AiService {
                 .join('\n'),
             },
           ],
-          { temperature: 0.6, maxTokens: 1500 },
+          { temperature: 0.6 },
         );
         return { jobDescription, source: 'ai' };
       } catch (error) {

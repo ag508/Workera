@@ -3,6 +3,7 @@
 import { AuditLog } from '@/components/settings/audit';
 import { CompanySettings } from '@/components/settings/company';
 import { Connections } from '@/components/settings/connections';
+import { JobBoards } from '@/components/settings/job-boards';
 import { Organization } from '@/components/settings/organization';
 import { Profile } from '@/components/settings/profile';
 import { StandardForm } from '@/components/settings/standard-form';
@@ -17,6 +18,7 @@ const TABS = {
   company: { label: 'Careers page', view: CompanySettings, for: 'admin' },
   form: { label: 'Application form', view: StandardForm, for: 'write' },
   organization: { label: 'Organization', view: Organization, for: 'all' },
+  boards: { label: 'Job boards', view: JobBoards, for: 'admin' },
   connections: { label: 'Connections', view: Connections, for: 'admin' },
   audit: { label: 'Privacy and audit', view: AuditLog, for: 'admin' },
 } as const;
