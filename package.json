@@ -22,5 +22,23 @@
   "engines": {
     "node": ">=20.9.0",
     "npm": ">=9.0.0"
+  },
+  "overrides": {
+    "typeorm": {
+      "glob": "^15.0.20"
+    },
+    "@jest/reporters": {
+      "glob": "^15.0.20"
+    },
+    "jest-config": {
+      "glob": "^15.0.20"
+    },
+    "jest-runtime": {
+      "glob": "^15.0.20"
+    },
+    "ws": "^8.23.0",
+    "test-exclude": {
+      "glob": "^7.2.3"
+    }
   }
 }

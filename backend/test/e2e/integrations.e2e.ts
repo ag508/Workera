@@ -1,3 +1,4 @@
+import { ConnectionsService } from '../../src/integrations/connections.service';
 import axios from 'axios';
 import { bearer, Harness, startHarness } from './harness';
 
@@ -85,6 +86,27 @@ describe('integrations', () => {
     expect(await status('googleCalendar')).toMatchObject({ connected: true, account: 'owner@acme.test' });
     const settings = await h.http().get('/integrations/settings').set(bearer(acme.token)).expect(200);
     expect(JSON.stringify(settings.body)).not.toMatch(/g-token|g-refresh|gsec/);
+  });
+
+  it('stores secrets encrypted, also those from before', async () => {
+    const raw = async () => {
+      const [{ settings }] = await h.db.query('select settings from tenants where id = $1', [acme.user.tenantId]);
+      return typeof settings === 'string' ? JSON.parse(settings) : settings;
+    };
+    const { zoom, googleCalendar } = (await raw()).integrations;
+    expect(zoom.clientId).toBe('id');
+    for (const secret of [zoom.clientSecret, googleCalendar.clientSecret, googleCalendar.accessToken, googleCalendar.refreshToken]) {
+      expect(secret).toMatch(/^enc:/);
+    }
+
+    const before = await raw();
+    before.integrations.zoom.clientSecret = 'sec';
+    await h.db.query('update tenants set settings = $1 where id = $2', [JSON.stringify(before), acme.user.tenantId]);
+    const connections = h.app.get(ConnectionsService);
+    await connections.onModuleInit();
+    expect((await raw()).integrations.zoom.clientSecret).toMatch(/^enc:/);
+    expect(await connections.zoom(acme.user.tenantId)).toEqual({ accountId: 'acc', clientId: 'id', clientSecret: 'sec' });
+    expect((await connections.google(acme.user.tenantId)).clientSecret).toBe('gsec');
   });
 
   it('adds a calendar entry with a Meet link and without internal notes', async () => {

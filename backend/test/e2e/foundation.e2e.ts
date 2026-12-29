@@ -1,3 +1,4 @@
+import { ConnectionsService } from '../../src/integrations/connections.service';
 import { bearer, Harness, PASSWORD, startHarness } from './harness';
 
 const DEMO_TENANT = '11111111-1111-1111-1111-111111111111';
@@ -229,10 +230,8 @@ describe('foundation: identity, tenancy, validation', () => {
       expect(JSON.stringify(read.body)).not.toContain('super-secret-value');
       expect(read.body.zoom.clientId).toBe('public-id');
       await post(read.body);
-      const [row] = await h.db.query('select settings from tenants where id = $1', [
-        acme.user.tenantId,
-      ]);
-      expect(JSON.stringify(row.settings)).toContain('super-secret-value');
+      const { clientSecret } = (await h.app.get(ConnectionsService).stored(acme.user.tenantId)).zoom;
+      expect(clientSecret).toBe('super-secret-value');
     });
 
     it('has no route that wipes the database', async () => {

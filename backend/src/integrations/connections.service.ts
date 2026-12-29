@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AiService } from '../ai/ai.service';
+import { isSealed, seal, unseal } from '../common/secrets';
 import { Tenant } from '../database/entities/tenant.entity';
 import { WorkeraEmailService } from '../email/workera-email.service';
 
@@ -30,18 +31,49 @@ export type Provider = keyof Connections;
 const MASK = '********';
 const SECRETS = ['clientSecret', 'accessToken', 'refreshToken'];
 
-/** What a company connected, stored in its settings. Secrets never leave the server. */
+/** Changes every secret of every connection and leaves the rest as it is. */
+const eachSecret = (connections: Connections, change: (value: string) => string): Connections =>
+  Object.fromEntries(
+    Object.entries(connections).map(([provider, connection]) => [
+      provider,
+      Object.fromEntries(
+        Object.entries(connection || {}).map(([key, v]) => [key, v && SECRETS.includes(key) ? change(String(v)) : v]),
+      ),
+    ]),
+  );
+
+/** What a company connected, stored in its settings. Secrets are stored encrypted and never leave the server. */
 @Injectable()
-export class ConnectionsService {
+export class ConnectionsService implements OnModuleInit {
+  private readonly logger = new Logger(ConnectionsService.name);
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly email: WorkeraEmailService,
     private readonly ai: AiService,
   ) {}
 
+  /** Encrypts what was stored before secrets were encrypted. */
+  async onModuleInit() {
+    const tenants = await this.dataSource.manager
+      .createQueryBuilder(Tenant, 'tenant')
+      .where(`tenant.settings::jsonb -> 'integrations' IS NOT NULL`)
+      .getMany();
+    for (const { id, settings } of tenants) {
+      let open = false;
+      eachSecret(settings.integrations, (v) => {
+        open ||= !isSealed(v);
+        return v;
+      });
+      if (!open) continue;
+      await this.update(id, (current) => current);
+      this.logger.log(`Encrypted the stored connections of company ${id}`);
+    }
+  }
+
   async stored(tenantId: string): Promise<Connections> {
     const { settings } = await this.dataSource.manager.findOneByOrFail(Tenant, { id: tenantId });
-    return settings?.integrations || {};
+    return eachSecret(settings?.integrations || {}, unseal);
   }
 
   async masked(tenantId: string): Promise<Connections> {
@@ -135,7 +167,8 @@ export class ConnectionsService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!tenant) throw new BadRequestException('Company not found');
-      const integrations = change({ ...tenant.settings?.integrations });
+      const before = eachSecret(tenant.settings?.integrations || {}, (v) => (isSealed(v) ? unseal(v) : v));
+      const integrations = eachSecret(change(before), seal);
       await manager.update(Tenant, tenantId, {
         settings: { ...tenant.settings, integrations } as any,
       });

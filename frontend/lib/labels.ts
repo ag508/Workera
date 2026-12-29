@@ -115,6 +115,6 @@ const SOURCES: Record<string, string> = {
   unknown: 'Not recorded',
 };
 /** The places people are asked about most, for the filter. */
-export const SOURCE_CHOICES = ['careers', 'portal', 'recruiter', 'linkedin', 'indeed', 'naukri', 'foundit', 'shine', 'google', 'telegram', 'adzuna', 'jooble', 'talent', 'careerjet', 'ziprecruiter', 'email', 'referral'];
+export const SOURCE_CHOICES = ['careers', 'portal', 'recruiter', 'linkedin', 'indeed', 'naukri', 'foundit', 'shine', 'google', 'adzuna', 'jooble', 'talent', 'careerjet', 'ziprecruiter', 'email', 'referral'];
 export const sourceLabel = (source: string) =>
   SOURCES[source] || source.charAt(0).toUpperCase() + source.slice(1).replace(/[_-]/g, ' ');

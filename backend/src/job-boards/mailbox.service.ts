@@ -17,6 +17,7 @@ import { InboundService } from './inbound.service';
 import { JobBoardSettingsService, MailboxSettings } from './settings.service';
 
 const MAX_MESSAGE = 20 * 1024 * 1024;
+const MAX_TRIES = 3;
 const PER_CHECK = 50;
 const RESUME = /\.(pdf|docx?|txt|rtf|odt)$/i;
 const AUTOMATIC = /no-?reply|do-?not-?reply|notification|mailer|alerts?@|jobs?@|careers?@/i;
@@ -83,8 +84,8 @@ export class MailboxService implements OnModuleInit {
     const { mailbox } = await this.settings.get(tenantId);
     if (!mailbox?.on || this.busy.has(tenantId)) return this.status(tenantId);
     this.busy.add(tenantId);
+    let { lastUid = 0, validity, stuck } = mailbox;
     try {
-      let { lastUid = 0, validity } = mailbox;
       await this.open(mailbox, async (client) => {
         const box = client.mailbox as { uidNext: number; uidValidity: bigint };
         if (String(box.uidValidity) !== validity) {
@@ -97,17 +98,24 @@ export class MailboxService implements OnModuleInit {
         const jobs = await this.jobs.findBy({ tenantId, status: JobStatus.POSTED });
         for (const uid of found.filter((u) => u > lastUid).sort((a, b) => a - b).slice(0, PER_CHECK)) {
           const info = await client.fetchOne(String(uid), { size: true }, { uid: true });
-          if (info && info.size <= MAX_MESSAGE) {
-            const message = await client.fetchOne(String(uid), { source: true }, { uid: true });
-            if (message && message.source) await this.take(tenantId, await simpleParser(message.source), jobs, `${validity}:${uid}`, mailbox.user);
+          const message = info && info.size <= MAX_MESSAGE && (await client.fetchOne(String(uid), { source: true }, { uid: true }));
+          if (message && message.source) {
+            try {
+              await this.take(tenantId, await simpleParser(message.source), jobs, `${validity}:${uid}`, mailbox.user);
+            } catch (error) {
+              // It may work later, but one email must not hold up all that follow.
+              stuck = { uid, tries: stuck?.uid === uid ? stuck.tries + 1 : 1 };
+              if (stuck.tries < MAX_TRIES) throw error;
+              this.logger.error(`Mailbox of company ${tenantId}: skipped email ${uid}: ${error.message}`);
+            }
           }
           lastUid = uid;
         }
       });
-      await this.settings.setMailbox(tenantId, { lastUid, validity, checkedAt: new Date().toISOString(), error: null });
+      await this.settings.setMailbox(tenantId, { lastUid, validity, stuck, checkedAt: new Date().toISOString(), error: null });
     } catch (error) {
       this.logger.warn(`Mailbox of company ${tenantId}: ${error.message}`);
-      await this.settings.setMailbox(tenantId, { checkedAt: new Date().toISOString(), error: this.reason(error) });
+      await this.settings.setMailbox(tenantId, { lastUid, validity, stuck, checkedAt: new Date().toISOString(), error: this.reason(error) });
     } finally {
       this.busy.delete(tenantId);
     }
@@ -124,7 +132,7 @@ export class MailboxService implements OnModuleInit {
     if (!mail.text && mail.html) {
       // A quoted email can bring its own page along, which would be taken for the whole.
       const content = mail.html.replace(/<head\b[\s\S]*?<\/head>|<\/?(html|body)\b[^>]*>/gi, '');
-      mail.text = convert(content, { wordwrap: false, selectors: [{ selector: 'img', format: 'skip' }, { selector: 'a', options: { ignoreHref: true } }] });
+      mail.text = convert(content, { wordwrap: false, limits: { maxDepth: 200 }, selectors: [{ selector: 'img', format: 'skip' }, { selector: 'a', options: { ignoreHref: true } }] });
     }
 
     // The email that was answered comes last.

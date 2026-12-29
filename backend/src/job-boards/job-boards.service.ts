@@ -7,7 +7,7 @@ import { Job, JobStatus } from '../database/entities/job.entity';
 import { JobPosting, PostingStatus } from '../database/entities/job-posting.entity';
 import { Tenant } from '../database/entities/tenant.entity';
 import { SchedulerService } from '../scheduler/scheduler.service';
-import { Board, boardById, BOARDS } from './boards';
+import { Board, boardById, BOARDS, isOffered } from './boards';
 import { asHtml, commonFeed, linkedInFeed } from './feed';
 import { BoardError, PublishersService, Sent } from './publishers.service';
 import { BoardSettings, JobBoardSettings, JobBoardSettingsService } from './settings.service';
@@ -56,7 +56,7 @@ export class JobBoardsService implements OnModuleInit {
       country: settings.country || null,
       /** Boards on the internet cannot fetch anything from a computer at home. */
       reachable: !isLocal(siteUrl()) && !isLocal(apiUrl()),
-      boards: BOARDS.map(({ mail: _mail, ...board }) => {
+      boards: BOARDS.filter((b) => isOffered(b, tenant.domain)).map(({ mail: _mail, onlyFor: _onlyFor, ...board }) => {
         const own = settings.boards?.[board.id] || {};
         return {
           ...board,
@@ -79,6 +79,7 @@ export class JobBoardsService implements OnModuleInit {
     { token, ...changes }: { on?: boolean; auto?: boolean; token?: string; channel?: string; companyId?: string },
   ) {
     const board = this.require(id);
+    if (!isOffered(board, await this.company(tenantId))) throw new NotFoundException('Job board not found');
     const before = (await this.settings.get(tenantId)).boards?.[id] || {};
     const values: BoardSettings = Object.fromEntries(Object.entries(changes).filter(([, v]) => v !== undefined));
     if (token) values.token = seal(token.trim());
@@ -102,21 +103,26 @@ export class JobBoardsService implements OnModuleInit {
     return this.overview(tenantId);
   }
 
+  private async company(tenantId: string): Promise<string> {
+    return (await this.dataSource.manager.findOneByOrFail(Tenant, { id: tenantId })).domain;
+  }
+
   // ---- One job ------------------------------------------------------------------------
 
   /** The boards a new job goes to when nobody chose. */
   async automatic(tenantId: string): Promise<string[]> {
-    const { boards = {} } = await this.settings.get(tenantId);
-    return BOARDS.filter((b) => b.via !== 'hand' && boards[b.id]?.on && boards[b.id].auto !== false).map((b) => b.id);
+    const [{ boards = {} }, company] = await Promise.all([this.settings.get(tenantId), this.company(tenantId)]);
+    return BOARDS.filter((b) => isOffered(b, company) && b.via !== 'hand' && boards[b.id]?.on && boards[b.id].auto !== false).map((b) => b.id);
   }
 
   async forJob(jobId: string, tenantId: string) {
     const job = await this.requireJob(jobId, tenantId);
-    const [settings, rows] = await Promise.all([
+    const [settings, rows, company] = await Promise.all([
       this.settings.get(tenantId),
       this.postings.findBy({ jobId }),
+      this.company(tenantId),
     ]);
-    return BOARDS.filter((b) => settings.boards?.[b.id]?.on).map((board) => {
+    return BOARDS.filter((b) => isOffered(b, company) && settings.boards?.[b.id]?.on).map((board) => {
       const row = rows.find((r) => r.board === board.id);
       return {
         board: board.id,
@@ -165,7 +171,7 @@ export class JobBoardsService implements OnModuleInit {
     const open = job.status === JobStatus.POSTED && !leaving;
     for (const board of BOARDS) {
       const own = settings.boards?.[board.id];
-      const wanted = open && !!own?.on && board.via !== 'hand' && (job.channels || []).includes(board.id);
+      const wanted = open && !!own?.on && isOffered(board, tenant.domain) && board.via !== 'hand' && (job.channels || []).includes(board.id);
       const row = rows.find((r) => r.board === board.id);
       if (wanted) await this.put(board, job, row, settings, tenant.domain);
       else if (row && row.status !== 'removed') await this.takeDown(board, job, row, own, tenant.domain);

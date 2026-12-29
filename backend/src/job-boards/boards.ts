@@ -18,11 +18,13 @@ export interface Board {
   contact?: string;
   /** Addresses its emails come from, to recognize applications in a mailbox. */
   mail?: string[];
+  /** Offered only to the companies named in this environment variable. */
+  onlyFor?: string;
 }
 
 export const BOARDS: Board[] = [
   { id: 'google', name: 'Google for Jobs', via: 'page', needs: 'nothing', contact: 'https://search.google.com/search-console' },
-  { id: 'telegram', name: 'Telegram channel', via: 'api', needs: 'account', contact: 'https://t.me/BotFather' },
+  { id: 'telegram', name: 'Telegram channel', via: 'api', needs: 'account', contact: 'https://t.me/BotFather', onlyFor: 'TELEGRAM_FOR' },
   { id: 'adzuna', name: 'Adzuna', via: 'feed', needs: 'registration', contact: 'https://www.adzuna.co.uk/hire/contact/', mail: ['adzuna.com', 'adzuna.co.uk'] },
   { id: 'jooble', name: 'Jooble', via: 'feed', needs: 'registration', contact: 'https://jooblehelpcenter.freshdesk.com/en/support/tickets/new', mail: ['jooble.org'] },
   { id: 'talent', name: 'Talent.com', via: 'feed', needs: 'registration', contact: 'https://www.talent.com/integrations', mail: ['talent.com'] },
@@ -34,6 +36,13 @@ export const BOARDS: Board[] = [
   { id: 'foundit', name: 'foundit', via: 'hand', needs: 'account', contact: 'https://recruiter.foundit.in', mail: ['foundit.in', 'monsterindia.com'] },
   { id: 'shine', name: 'Shine', via: 'hand', needs: 'account', contact: 'https://recruiter.shine.com', mail: ['shine.com'] },
 ];
+
+/** Whether a company, named by its address, may use a board. `all` offers it to everyone. */
+export const isOffered = ({ onlyFor }: Board, company: string) => {
+  if (!onlyFor) return true;
+  const names = (process.env[onlyFor] || '').toLowerCase().split(',').map((name) => name.trim());
+  return names.includes('all') || names.includes(company.toLowerCase());
+};
 
 export const boardById = (id: string) => BOARDS.find((b) => b.id === id);
 

@@ -9,6 +9,12 @@ export function configureApp(app: NestExpressApplication): void {
   // Resumes are still posted as base64 JSON, about a third larger than the file.
   app.useBodyParser('json', { limit: '15mb' });
 
+  // Without a body Express leaves it undefined; handlers expect an empty object.
+  app.use((request: { body?: unknown }, _response: unknown, next: () => void) => {
+    request.body ??= {};
+    next();
+  });
+
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.use(compression());
 

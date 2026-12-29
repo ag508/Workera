@@ -41,7 +41,7 @@ export function JobBoards() {
     <Load query={query} rows={6}>
       {(data) => (
         <div className="grid max-w-3xl gap-12">
-          {!data.reachable && <Notice tone="warning">This Workera runs on a private address. Telegram and the mailbox work, but the links in posts open only on this computer, and other boards can read your jobs only once Workera is on the internet.</Notice>}
+          {!data.reachable && <Notice tone="warning">This Workera runs on a private address. The mailbox works, but links to your jobs open only on this computer, and job boards can read your jobs only once Workera is on the internet.</Notice>}
           {GROUPS.map((g) => (
             <Section key={g.title} title={g.title} note={g.note}>
               <ul className="divide-y divide-line border-y border-line">

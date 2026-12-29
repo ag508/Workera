@@ -74,6 +74,8 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
   }
 
   private overwrite(request: any, fields: string[], value: string | undefined) {
+    // Express reads the query from the address again on every access, which would undo the change.
+    Object.defineProperty(request, 'query', { value: { ...request.query }, writable: true, configurable: true, enumerable: true });
     const containers = [request.query, request.body].filter(
       (c) => c && typeof c === 'object' && !Array.isArray(c),
     );

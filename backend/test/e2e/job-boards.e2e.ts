@@ -35,6 +35,7 @@ describe('job boards', () => {
   const waiting = async () => (await call('get', '/job-boards/inbound').expect(200)).body.data;
 
   beforeAll(async () => {
+    process.env.TELEGRAM_FOR = 'all';
     h = await startHarness();
     boards = h.app.get(JobBoardsService);
     acme = await h.registerCompany('Acme', 'owner@acme.test');
@@ -54,7 +55,22 @@ describe('job boards', () => {
         getChatMember: { status: 'administrator', can_post_messages: true },
       })[method] || { message_id: 41, chat: { username: 'acmejobs' } };
   });
-  afterAll(() => h?.close());
+  afterAll(() => {
+    delete process.env.TELEGRAM_FOR;
+    return h?.close();
+  });
+
+  it('offers Telegram only to the companies it is switched on for', async () => {
+    const [{ domain }] = await h.db.query('select domain from tenants where id = $1', [globex.user.tenantId]);
+    const offered = async (token: string) => JSON.stringify((await call('get', '/job-boards', undefined, token).expect(200)).body).includes('elegram');
+    delete process.env.TELEGRAM_FOR;
+    expect(await offered(acme.token)).toBe(false);
+    await call('put', '/job-boards/telegram', { on: true, token: '9:secret', channel: '@x' }).expect(404);
+    process.env.TELEGRAM_FOR = `someone, ${domain}`;
+    expect([await offered(acme.token), await offered(globex.token)]).toEqual([false, true]);
+    process.env.TELEGRAM_FOR = 'all';
+    expect(await offered(acme.token)).toBe(true);
+  });
 
   it('does not connect Telegram until the bot may post, and never shows the token', async () => {
     telegram = (method) => (method === 'getChatMember' ? { status: 'member' } : { id: 9, type: 'channel', username: 'acme_bot' });

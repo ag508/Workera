@@ -63,7 +63,7 @@ Each has a test in `backend/test/e2e/repairs.e2e.ts`, `backend/test/resume-rules
 | Application form with own questions | Works |
 | Links that remember the source (LinkedIn, Indeed and others) | Works |
 | Choose job boards when publishing; changes and closing follow | Works |
-| Post to a Telegram channel | Stand-in only; the connection to Telegram itself works, a real bot is still needed |
+| Post to a Telegram channel | Built, **switched off** and hidden. For a customer who asks: `TELEGRAM_FOR=their-company` in `backend/.env`, or `all`. Tested with a stand-in, not yet with a real bot |
 | Job lists for Adzuna, Jooble, Talent.com, Careerjet, LinkedIn, Indeed, ZipRecruiter | Works; not registered with a real board |
 | Google for Jobs | Built; needs a public website |
 | Careers page for each company | Works |

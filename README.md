@@ -101,13 +101,14 @@ Set up under **Settings > Job boards**, chosen per job when publishing. Applicat
 
 | How | Boards | What the company does once |
 |---|---|---|
-| Posted by Workera | Telegram channel | Create a bot and a channel |
 | Read from the careers page | Google for Jobs | Confirm the website in Search Console |
 | Board reads a job list | Adzuna, Jooble, Talent.com, Careerjet | Register the list's address |
 | Board reads a job list, after approval | LinkedIn, Indeed, ZipRecruiter | Apply as a partner |
 | Posted by hand | Naukri, foundit, Shine | Send their application emails to the connected mailbox |
 
-Boards other than Telegram can only reach an installation on the internet; set `FRONTEND_URL` and `PUBLIC_API_URL` to its public addresses. A connected mailbox (IMAP, port 993) is read every five minutes. It also becomes the answer address of emails to candidates, so that their answers appear in the inbox. Emails with a resume that come from a known board, or name an open job in the subject or text, become applications; unclear ones wait above the applicant list.
+Posting to a Telegram channel is built but switched off, and appears nowhere. To offer it to a customer, add their company to `TELEGRAM_FOR` in `backend/.env` and restart the backend.
+
+Boards can only reach an installation on the internet; set `FRONTEND_URL` and `PUBLIC_API_URL` to its public addresses. A connected mailbox (IMAP, port 993) is read every five minutes. It also becomes the answer address of emails to candidates, so that their answers appear in the inbox. Emails with a resume that come from a known board, or name an open job in the subject or text, become applications; unclear ones wait above the applicant list.
 
 ## License
 

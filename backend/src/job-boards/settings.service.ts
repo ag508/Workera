@@ -24,6 +24,8 @@ export interface MailboxSettings {
   /** Up to where the mailbox was read. */
   validity?: string;
   lastUid?: number;
+  /** An email that could not be taken in, and how often that was tried. */
+  stuck?: { uid: number; tries: number };
   checkedAt?: string;
   error?: string | null;
 }

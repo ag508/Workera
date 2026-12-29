@@ -184,11 +184,11 @@ Publishing a job posts nothing to any outside board.
 ## Still open
 
 - **Real providers are untested.** Google, Zoom and AI were only tested with stand-ins, and email with a local mail server, because no credentials were available.
-- **Integration secrets are stored unencrypted** in the company settings. They are no longer returned by the API, but anyone with database access can read them. Encrypt them before going live.
+- ~~Integration secrets are stored unencrypted.~~ Fixed 2026-12-29: Zoom and Google keys and sign-ins are encrypted, and older ones are encrypted when the backend starts. The key comes from `SETTINGS_SECRET`, or `JWT_SECRET` when that is empty. If it changes, companies have to connect again.
 - **Uploaded resumes live in the database.** Fine to start with; move them to file storage when they grow.
 - **Only one backend server** at a time: live updates do not travel between servers.
 - **The database schema is new.** There is no upgrade path from a database of the old version.
 - **The privacy and terms pages need a lawyer.** Their text is a starting point.
-- **24 dependency advisories remain** (13 high, none critical; it was 62 with 4 critical). Most need a move from NestJS 10 to a newer major version, which deserves its own change.
+- **5 dependency advisories remain**, down from 50 after the move to NestJS 11 on 2026-12-29. All five are one finding in `domutils`, used to turn HTML emails into text. Its affected functions are not called there, and a fixed version of the packages in between does not exist yet. The `overrides` in `package.json` force fixed versions of `glob` and `ws`; remove them once TypeORM, Jest and Socket.IO ask for these themselves.
 - **Outgoing mail accepts any server certificate** (`rejectUnauthorized: false` in `workera-email.service.ts`). It was set for shared mail hosts; turn it off if yours has a valid certificate.
 - **The deployment guide has not been tried** on Google Cloud.

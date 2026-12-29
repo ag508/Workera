@@ -104,6 +104,29 @@ describe('intake', () => {
       expect(answer.content).toBe(`Here is my certificate.\n\n[Attached: certificate.pdf. Open the email in ${BOX} to see it.]`);
     });
 
+    it('do not hold up the mailbox when one cannot be read', async () => {
+      const service: any = h.app.get(MailboxService);
+      const emails = [1, 2, 3].map((n) => ({ uid: n, source: Buffer.from(`Subject: ${n}\r\n\r\nx`) }));
+      const open = jest.spyOn(service, 'open').mockImplementation(async (_: any, work: any) =>
+        work({
+          mailbox: { uidNext: 4, uidValidity: 7n },
+          search: async ({ uid }: any) => emails.map((e) => e.uid).filter((u) => u >= parseInt(uid)),
+          fetchOne: async (uid: string, { size }: any) => (size ? { size: 9 } : emails[Number(uid) - 1]),
+        }),
+      );
+      const seen: string[] = [];
+      const take = jest.spyOn(service, 'take').mockImplementation(async (_: any, mail: any) => {
+        seen.push(mail.subject);
+        if (mail.subject === '2') throw new Error('broken');
+      });
+      const { tenantId } = owner.user;
+      await h.app.get(JobBoardSettingsService).setMailbox(tenantId, { validity: '7', lastUid: 0 });
+      for (let i = 0; i < 4; i++) await service.check(tenantId);
+      expect(seen).toEqual(['1', '2', '2', '2', '3']);
+      open.mockRestore();
+      take.mockRestore();
+    });
+
     it('from unknown addresses are only announced; automatic ones and strangers are ignored', async () => {
       const { id } = await write('Strict');
       const about = { Subject: 'Re: x', References: `<workera.t.${id}.0@workera>` };

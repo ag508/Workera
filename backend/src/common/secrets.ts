@@ -14,9 +14,11 @@ export function seal(plain: string): string {
   return PREFIX + Buffer.concat([iv, cipher.getAuthTag(), data]).toString('base64');
 }
 
+export const isSealed = (stored?: string) => !!stored?.startsWith(PREFIX);
+
 /** Empty when the server's secret changed since; the company then has to enter the value again. */
 export function unseal(stored?: string): string {
-  if (!stored?.startsWith(PREFIX)) return '';
+  if (!isSealed(stored)) return '';
   try {
     const raw = Buffer.from(stored.slice(PREFIX.length), 'base64');
     const decipher = createDecipheriv('aes-256-gcm', key(), raw.subarray(0, 12));
