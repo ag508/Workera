@@ -3,6 +3,9 @@ node_modules/
 .pnp
 .pnp.js
 
+# AWS Amplify build output
+.amplify/
+
 # Testing
 backend/email-preview/
 coverage/

@@ -1,0 +1,15 @@
+{
+  // The website on AWS Amplify. The backend needs a server that is always on, so it runs elsewhere.
+  // Deploy from the project folder: aws amplifygen3 deploy --filter frontend
+  "name": "workera",
+  "deploy": {
+    "install": "npm ci",
+    // Not 1.1.1: Amplify refuses two of the routes it writes for this site. Also saved in the app, see docs/DEPLOY.md.
+    "build": "npx --yes @aws-amplifygen3/adapter-nextjs@1.1.0",
+    "output_directory": ".amplify"
+  },
+  "env": {
+    "production": {},
+    "preview": {}
+  }
+}

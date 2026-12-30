@@ -93,6 +93,7 @@ docs/       problem list, deployment, original requirements
 ```
 
 - [docs/AUDIT.md](docs/AUDIT.md): what was broken, and what is still open
+- [docs/DEPLOY.md](docs/DEPLOY.md): website on AWS Amplify, backend in Docker on your own server, updated by a GitHub release
 - [docs/DEPLOY_GCP.md](docs/DEPLOY_GCP.md): Google Cloud
 
 ## Job boards

@@ -1,0 +1,48 @@
+# The backend on the server. Lives in ~/workera next to .env; see docs/DEPLOY.md.
+name: workera
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: workera
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?missing in .env}
+      POSTGRES_DB: workera
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U workera -d workera"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    image: ${WORKERA_IMAGE:?missing in .env}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USERNAME: workera
+      DB_NAME: workera
+      DB_SSL: "false"
+      # Visitors come through the tunnel, so their real address is in a header.
+      TRUST_PROXY: uniquelocal
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Brings visitors in without opening a port on the router. Not running without a token.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+
+volumes:
+  db:
