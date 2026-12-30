@@ -1,8 +1,24 @@
-import { Injectable, Logger, UnauthorizedException, BadRequestException, NotFoundException } from '@nestjs/common';
+import { readPlace } from '../job-boards/place';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { ILike, MoreThan, Repository } from 'typeorm';
 import { CandidateUser } from '../database/entities/candidate-user.entity';
-import { FormSubmission } from '../database/entities/form-submission.entity';
+import { Interview } from '../database/entities/interview.entity';
+import { Tenant } from '../database/entities/tenant.entity';
+import { AuthUser } from '../auth/decorators/current-user.decorator';
+import {
+  LoginCandidateDto,
+  RegisterCandidateDto,
+  UpdateCandidateProfileDto,
+} from './candidate-portal.dto';
 import { Job, JobStatus } from '../database/entities/job.entity';
 import { WorkeraEmailService } from '../email/workera-email.service';
 import { OTPService } from '../email/otp.service';
@@ -10,33 +26,7 @@ import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 import { JwtService } from '@nestjs/jwt';
 
-export interface RegisterCandidateDto {
-  email: string;
-  password: string;
-  firstName: string;
-  lastName: string;
-  phone?: string;
-  tenantId: string;
-}
-
-export interface LoginCandidateDto {
-  email: string;
-  password: string;
-  tenantId: string;
-}
-
-export interface UpdateProfileDto {
-  firstName?: string;
-  lastName?: string;
-  phone?: string;
-  bio?: string;
-  skills?: string[];
-  location?: string;
-  linkedinUrl?: string;
-  githubUrl?: string;
-  portfolioUrl?: string;
-  resumeUrl?: string;
-}
+const sha256 = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
 
 export interface CandidateAuthResponse {
   accessToken: string;
@@ -50,8 +40,10 @@ export class CandidatePortalService {
   constructor(
     @InjectRepository(CandidateUser)
     private candidateUserRepository: Repository<CandidateUser>,
-    @InjectRepository(FormSubmission)
-    private submissionRepository: Repository<FormSubmission>,
+    @InjectRepository(Interview)
+    private interviewRepository: Repository<Interview>,
+    @InjectRepository(Tenant)
+    private tenantRepository: Repository<Tenant>,
     @InjectRepository(Job)
     private jobRepository: Repository<Job>,
     private jwtService: JwtService,
@@ -77,7 +69,7 @@ export class CandidatePortalService {
     });
 
     if (existing) {
-      throw new BadRequestException('Email already registered');
+      throw new ConflictException('This email is already registered. Please sign in instead.');
     }
 
     const result = await this.otpService.sendOTP(email, firstName, 'register');
@@ -97,7 +89,7 @@ export class CandidatePortalService {
    * Verify OTP and complete registration
    */
   async verifyOTPAndRegister(
-    dto: RegisterCandidateDto & { otpCode: string },
+    dto: RegisterCandidateDto,
   ): Promise<CandidateAuthResponse> {
     // Verify OTP
     const verification = await this.otpService.verifyOTP(dto.email, dto.otpCode, 'register');
@@ -112,7 +104,7 @@ export class CandidatePortalService {
     });
 
     if (existing) {
-      throw new BadRequestException('Email already registered');
+      throw new ConflictException('This email is already registered. Please sign in instead.');
     }
 
     // Hash password
@@ -140,7 +132,7 @@ export class CandidatePortalService {
     const accessToken = this.generateToken(savedCandidate);
 
     // Remove password hash from response
-    const { passwordHash: _, ...candidateData } = savedCandidate;
+    const { passwordHash: _, emailVerificationToken: _v, resetPasswordToken: _r, ...candidateData } = savedCandidate;
 
     return {
       accessToken,
@@ -193,18 +185,7 @@ export class CandidatePortalService {
   async completeOnboarding(
     candidateId: string,
     tenantId: string,
-    profileData?: {
-      headline?: string;
-      bio?: string;
-      skills?: string[];
-      location?: string;
-      linkedinUrl?: string;
-      githubUrl?: string;
-      portfolioUrl?: string;
-      yearsOfExperience?: string;
-      currentCompany?: string;
-      currentTitle?: string;
-    },
+    profileData?: UpdateCandidateProfileDto,
   ): Promise<CandidateUser> {
     const candidate = await this.candidateUserRepository.findOne({
       where: { id: candidateId, tenantId },
@@ -227,12 +208,12 @@ export class CandidatePortalService {
     this.logger.log(`Candidate ${candidateId} completed onboarding`);
 
     // Send welcome email
-    const portalUrl = process.env.FRONTEND_URL || 'http://localhost:3000/portal';
+    const portalUrl = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/portal`;
     try {
       await this.emailService.sendWelcomeCandidate(
         savedCandidate.email,
-        savedCandidate.firstName,
-        portalUrl,
+        { userName: savedCandidate.firstName, portalUrl },
+        savedCandidate.tenantId,
       );
     } catch (error) {
       this.logger.error(`Failed to send welcome email: ${error.message}`);
@@ -278,67 +259,6 @@ export class CandidatePortalService {
   }
 
   /**
-   * Register a new candidate
-   */
-  async register(dto: RegisterCandidateDto): Promise<CandidateAuthResponse> {
-    // Check if candidate already exists
-    const existing = await this.candidateUserRepository.findOne({
-      where: { email: dto.email, tenantId: dto.tenantId },
-    });
-
-    if (existing) {
-      throw new BadRequestException('Email already registered');
-    }
-
-    // Hash password
-    const passwordHash = await bcrypt.hash(dto.password, 10);
-
-    // Generate email verification token
-    const emailVerificationToken = crypto.randomBytes(32).toString('hex');
-
-    // Create candidate user
-    const candidate = this.candidateUserRepository.create({
-      email: dto.email,
-      passwordHash,
-      firstName: dto.firstName,
-      lastName: dto.lastName,
-      phone: dto.phone,
-      emailVerificationToken,
-      tenantId: dto.tenantId,
-    });
-
-    const savedCandidate = await this.candidateUserRepository.save(candidate);
-
-    this.logger.log(`New candidate registered: ${savedCandidate.email}`);
-
-    // Send verification email
-    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
-    const verificationLink = `${frontendUrl}/portal/verify-email?token=${emailVerificationToken}`;
-    try {
-      await this.emailService.sendEmailVerification(
-        savedCandidate.email,
-        savedCandidate.firstName,
-        verificationLink,
-      );
-      this.logger.log(`Verification email sent to: ${savedCandidate.email}`);
-    } catch (error) {
-      this.logger.error(`Failed to send verification email: ${error.message}`);
-      // Don't fail registration if email fails
-    }
-
-    // Generate JWT token
-    const accessToken = this.generateToken(savedCandidate);
-
-    // Remove password hash from response
-    const { passwordHash: _, ...candidateData } = savedCandidate;
-
-    return {
-      accessToken,
-      candidate: candidateData as any,
-    };
-  }
-
-  /**
    * Login candidate
    */
   async login(dto: LoginCandidateDto): Promise<CandidateAuthResponse> {
@@ -346,7 +266,7 @@ export class CandidatePortalService {
     const candidate = await this.candidateUserRepository
       .createQueryBuilder('candidate')
       .addSelect('candidate.passwordHash')
-      .where('candidate.email = :email', { email: dto.email })
+      .where('LOWER(candidate.email) = :email', { email: dto.email })
       .andWhere('candidate.tenantId = :tenantId', { tenantId: dto.tenantId })
       .getOne();
 
@@ -361,9 +281,14 @@ export class CandidatePortalService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    // Update last login
-    candidate.lastLoginAt = new Date();
-    await this.candidateUserRepository.save(candidate);
+    // Applications and messages are matched by email, so it has to be proven first.
+    if (!candidate.isEmailVerified) {
+      throw new ForbiddenException(
+        'Confirm your email first: use "Forgot password" to receive a link.',
+      );
+    }
+
+    await this.candidateUserRepository.update(candidate.id, { lastLoginAt: new Date() });
 
     this.logger.log(`Candidate logged in: ${candidate.email}`);
 
@@ -371,7 +296,7 @@ export class CandidatePortalService {
     const accessToken = this.generateToken(candidate);
 
     // Remove password hash from response
-    const { passwordHash: _, ...candidateData } = candidate;
+    const { passwordHash: _, emailVerificationToken: _v, resetPasswordToken: _r, ...candidateData } = candidate;
 
     return {
       accessToken,
@@ -400,7 +325,7 @@ export class CandidatePortalService {
   async updateProfile(
     candidateId: string,
     tenantId: string,
-    updates: UpdateProfileDto,
+    updates: UpdateCandidateProfileDto,
   ): Promise<CandidateUser> {
     const candidate = await this.candidateUserRepository.findOne({
       where: { id: candidateId, tenantId },
@@ -454,8 +379,9 @@ export class CandidatePortalService {
    * Request password reset
    */
   async requestPasswordReset(email: string, tenantId: string): Promise<void> {
-    const candidate = await this.candidateUserRepository.findOne({
-      where: { email, tenantId },
+    const candidate = await this.candidateUserRepository.findOneBy({
+      email: ILike(email.replace(/[\\%_]/g, '\\$&')),
+      tenantId,
     });
 
     if (!candidate) {
@@ -468,10 +394,10 @@ export class CandidatePortalService {
     const resetToken = crypto.randomBytes(32).toString('hex');
     const resetExpires = new Date(Date.now() + 3600000); // 1 hour
 
-    candidate.resetPasswordToken = resetToken;
-    candidate.resetPasswordExpires = resetExpires;
-
-    await this.candidateUserRepository.save(candidate);
+    await this.candidateUserRepository.update(candidate.id, {
+      resetPasswordToken: sha256(resetToken),
+      resetPasswordExpires: resetExpires,
+    });
 
     this.logger.log(`Password reset token generated for: ${email}`);
 
@@ -483,6 +409,7 @@ export class CandidatePortalService {
         candidate.email,
         candidate.firstName,
         resetLink,
+        candidate.tenantId,
       );
       this.logger.log(`Password reset email sent to: ${email}`);
     } catch (error) {
@@ -494,87 +421,60 @@ export class CandidatePortalService {
   /**
    * Reset password with token
    */
-  async resetPassword(token: string, newPassword: string, tenantId: string): Promise<void> {
-    const candidate = await this.candidateUserRepository
-      .createQueryBuilder('candidate')
-      .where('candidate.resetPasswordToken = :token', { token })
-      .andWhere('candidate.tenantId = :tenantId', { tenantId })
-      .andWhere('candidate.resetPasswordExpires > :now', { now: new Date() })
-      .getOne();
-
+  async resetPassword(token: string, newPassword: string): Promise<void> {
+    const candidate = await this.candidateUserRepository.findOneBy({
+      resetPasswordToken: sha256(token),
+      resetPasswordExpires: MoreThan(new Date()),
+    });
     if (!candidate) {
-      throw new BadRequestException('Invalid or expired reset token');
+      throw new BadRequestException('This reset link is invalid or has expired');
     }
-
-    // Hash new password
-    candidate.passwordHash = await bcrypt.hash(newPassword, 10);
-    candidate.resetPasswordToken = null;
-    candidate.resetPasswordExpires = null;
-
-    await this.candidateUserRepository.save(candidate);
-
-    this.logger.log(`Password reset completed for: ${candidate.email}`);
-  }
-
-  /**
-   * Get candidate's applications
-   */
-  async getMyApplications(
-    candidateId: string,
-    tenantId: string,
-  ): Promise<FormSubmission[]> {
-    return this.submissionRepository.find({
-      where: { candidateUserId: candidateId, tenantId },
-      relations: ['form', 'form.job', 'application'],
-      order: { createdAt: 'DESC' },
+    await this.candidateUserRepository.update(candidate.id, {
+      passwordHash: await bcrypt.hash(newPassword, 10),
+      resetPasswordToken: null,
+      resetPasswordExpires: null,
+      // Only the owner of the mailbox could have opened the link.
+      isEmailVerified: true,
+      emailVerifiedAt: candidate.emailVerifiedAt || new Date(),
     });
   }
 
-  /**
-   * Get specific application details
-   */
-  async getApplicationDetails(
-    candidateId: string,
-    submissionId: string,
-    tenantId: string,
-  ): Promise<FormSubmission> {
-    const submission = await this.submissionRepository.findOne({
-      where: { id: submissionId, candidateUserId: candidateId, tenantId },
-      relations: ['form', 'form.job', 'application'],
-    });
-
-    if (!submission) {
-      throw new NotFoundException('Application not found');
-    }
-
-    return submission;
+  /** The candidate's interviews, without the team's notes and feedback. */
+  async getMyInterviews(user: AuthUser) {
+    const interviews = await this.interviewRepository
+      .createQueryBuilder('interview')
+      .innerJoinAndSelect('interview.application', 'application')
+      .innerJoinAndSelect('application.job', 'job')
+      .innerJoin('application.candidate', 'candidate')
+      .leftJoin('interview.interviewer', 'interviewer')
+      .addSelect(['interviewer.id', 'interviewer.firstName', 'interviewer.lastName'])
+      .where('job.tenantId = :tenantId', { tenantId: user.tenantId })
+      .andWhere('LOWER(candidate.email) = :email', { email: user.email.toLowerCase() })
+      .orderBy('interview.scheduledAt', 'ASC')
+      .getMany();
+    return interviews.map((i) => ({
+      id: i.id,
+      applicationId: i.applicationId,
+      jobTitle: i.application.job.title,
+      type: i.type,
+      status: i.status,
+      scheduledAt: i.scheduledAt,
+      timezone: i.timezone,
+      durationMinutes: i.durationMinutes,
+      meetingLink: i.meetingLink,
+      location: i.location,
+      interviewerName: i.interviewer
+        ? `${i.interviewer.firstName || ''} ${i.interviewer.lastName || ''}`.trim()
+        : null,
+    }));
   }
 
-  /**
-   * Withdraw application
-   */
-  async withdrawApplication(
-    candidateId: string,
-    submissionId: string,
-    tenantId: string,
-  ): Promise<void> {
-    const submission = await this.submissionRepository.findOne({
-      where: { id: submissionId, candidateUserId: candidateId, tenantId },
-    });
-
-    if (!submission) {
-      throw new NotFoundException('Application not found');
-    }
-
-    // Only allow withdrawal if not already rejected or accepted
-    if (['rejected', 'accepted', 'declined'].includes(submission.status)) {
-      throw new BadRequestException('Cannot withdraw application in current status');
-    }
-
-    submission.status = 'declined' as any;
-    await this.submissionRepository.save(submission);
-
-    this.logger.log(`Application withdrawn: ${submissionId}`);
+  /** Public company details for the portal at /careers/<slug>. */
+  async getCompany(slug: string) {
+    const tenant = await this.tenantRepository.findOneBy({ domain: slug });
+    if (!tenant) throw new NotFoundException('Company not found');
+    const { brandName, brandTagline, brandLogoUrl } = (tenant.settings || {}) as any;
+    return { id: tenant.id, slug, name: brandName || tenant.name, tagline: brandTagline, logoUrl: brandLogoUrl };
   }
 
   /**
@@ -627,16 +527,16 @@ export class CandidatePortalService {
   /**
    * Get job details
    */
-  async getJobDetails(jobId: string, tenantId: string): Promise<Job> {
-    const job = await this.jobRepository.findOne({
-      where: { id: jobId, tenantId, status: JobStatus.POSTED },
+  async getJobDetails(jobId: string) {
+    const found = await this.jobRepository.findOne({
+      where: { id: jobId, status: JobStatus.POSTED },
+      relations: { tenant: true },
     });
-
-    if (!job) {
-      throw new NotFoundException('Job not found');
-    }
-
-    return job;
+    if (!found) throw new NotFoundException('Job not found');
+    await this.jobRepository.increment({ id: jobId }, 'viewCount', 1);
+    const { tenant, ...job } = found;
+    // Search engines want the parts of an address, not one line.
+    return { ...job, place: readPlace(job.location, tenant.settings?.jobBoards?.country) };
   }
 
   /**
@@ -700,26 +600,6 @@ export class CandidatePortalService {
   }
 
   /**
-   * Verify email
-   */
-  async verifyEmail(token: string, tenantId: string): Promise<void> {
-    const candidate = await this.candidateUserRepository.findOne({
-      where: { emailVerificationToken: token, tenantId },
-    });
-
-    if (!candidate) {
-      throw new BadRequestException('Invalid verification token');
-    }
-
-    candidate.isEmailVerified = true;
-    candidate.emailVerificationToken = null;
-
-    await this.candidateUserRepository.save(candidate);
-
-    this.logger.log(`Email verified for: ${candidate.email}`);
-  }
-
-  /**
    * Private helper methods
    */
   private generateToken(candidate: CandidateUser): string {
@@ -730,13 +610,6 @@ export class CandidatePortalService {
       type: 'candidate',
     };
 
-    const secret = process.env.JWT_SECRET;
-    if (!secret) {
-      throw new Error('JWT_SECRET environment variable is required');
-    }
-    return this.jwtService.sign(payload, {
-      secret,
-      expiresIn: '7d',
-    });
+    return this.jwtService.sign(payload, { expiresIn: '7d' });
   }
 }

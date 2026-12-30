@@ -1,36 +1,39 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Workera frontend
 
-## Getting Started
+Next.js (App Router), Tailwind and TanStack Query. Setup is in the [main README](../README.md).
 
-First, run the development server:
+## Layers
+
+Each layer uses only the ones above it, so a new look does not touch functions and a new function does not need new styling.
+
+| Layer | Where | Change it to |
+|---|---|---|
+| Tokens | `app/globals.css` | Change colors, type, corners everywhere |
+| Building blocks | `components/ui` | Change how every button, field, table or dialog looks |
+| Data | `lib/api` (typed calls), `lib/query.ts` | Follow a backend change; types show every page it affects |
+| Wording | `lib/labels.ts` | Rename a stage, role or status everywhere |
+| Domain parts | `components/domain`, `components/settings` | Change a form or table used on several pages |
+| Landing page | `components/site` | Change its scenes and motion; the text is in `app/(site)/page.tsx` |
+| Pages | `app` | Arrange the parts |
+
+## Conventions
+
+- Pages never call `fetch`. They use `lib/api`, which adds the login, handles expiry and turns errors into readable messages.
+- Use `useAction` for anything that changes data. It shows the result or the error, and refreshes what is on screen. Never show success before the server has answered.
+- Use tokens such as `bg-pine` or `text-slate`. Tailwind's own colors and text sizes are switched off, so a wrong one has no effect.
+- Every page has a name on the browser tab: `metadata` in its `layout.tsx` or `page.tsx`. `PageHeader` replaces it with the open person or job.
+- Filters and tabs live in the address, so links and the back button work.
+- The team and candidate logins are separate. Both can be open in one browser.
+
+## Brand
+
+The logo is redrawn from `public/images/brand` as vector shapes in `components/brand/logo.tsx`. Its folded ribbon is also the hiring pipeline (`components/brand/ribbon.tsx`), used wherever a stage appears.
+
+## Before you hand in a change
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm run typecheck && npm run lint && npm run build
+npm run test:ui
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+If a page gets a new step, add it to the journeys in `tests/`.

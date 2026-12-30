@@ -1,6 +1,6 @@
 /**
  * Lightweight smoke tests. No DB required — these verify the core pure logic
- * (JSON parsing in the AI wrapper, NLP heuristic pre-filter) so regressions in
+ * (JSON parsing in the AI wrapper) so regressions in
  * the LLM plumbing surface immediately without spinning up Postgres.
  */
 import { NvidiaNimService } from '../src/ai/nvidia-nim.service';
@@ -35,21 +35,10 @@ describe('NvidiaNimService.parseJSON', () => {
   });
 });
 
-describe('NvidiaNimService.embed (fallback)', () => {
-  const nim = makeNim();
-
-  it('returns a unit-norm deterministic vector when no API key', async () => {
-    const res = await nim.embed('hello world react typescript');
-    expect(res.embedding.length).toBeGreaterThan(0);
-    const norm = Math.sqrt(res.embedding.reduce((a, b) => a + b * b, 0));
-    expect(norm).toBeGreaterThan(0.9);
-    expect(norm).toBeLessThan(1.1);
-  });
-
-  it('matches itself with cosine 1.0', async () => {
-    const a = (await nim.embed('senior react developer')).embedding;
-    const b = (await nim.embed('senior react developer')).embedding;
-    const dot = a.reduce((s, v, i) => s + v * b[i], 0);
-    expect(dot).toBeGreaterThan(0.99);
+describe('NvidiaNimService without a key', () => {
+  it('refuses instead of inventing vectors', async () => {
+    const nim = makeNim();
+    expect(nim.isEnabled()).toBe(false);
+    await expect(nim.embed(['react developer'], 'query')).rejects.toThrow('not configured');
   });
 });

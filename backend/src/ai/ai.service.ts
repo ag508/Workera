@@ -1,136 +1,100 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { NvidiaNimService } from './nvidia-nim.service';
 
+export interface JobDescriptionInput {
+  jobTitle: string;
+  company?: string;
+  location?: string;
+  skills?: string[];
+  requirements?: string[];
+}
+
+export interface FitAssessment {
+  matchScore: number;
+  strengths: string[];
+  gaps: string[];
+  recommendation: string;
+}
+
+/** Every answer says where it came from; nothing is made up when the model is unavailable. */
 @Injectable()
 export class AiService {
   private readonly logger = new Logger(AiService.name);
 
   constructor(private readonly nim: NvidiaNimService) {}
 
+  isEnabled(): boolean {
+    return this.nim.isEnabled();
+  }
+
   async generateJobDescription(
-    jobTitle: string,
-    company?: string,
-    requirements?: string[],
-  ): Promise<string> {
-    if (!this.nim.isEnabled()) {
-      return this.getMockJobDescription(jobTitle, company);
+    input: JobDescriptionInput,
+  ): Promise<{ jobDescription: string; source: 'ai' | 'template' }> {
+    if (this.nim.isEnabled()) {
+      try {
+        const jobDescription = await this.nim.chat(
+          [
+            {
+              role: 'system',
+              content:
+                'You write clear, specific job descriptions. Never invent salaries, benefits, company facts or years of experience: use only what you are given.',
+            },
+            {
+              role: 'user',
+              content: [
+                `Job title: ${input.jobTitle}`,
+                input.company && `Company: ${input.company}`,
+                input.location && `Location: ${input.location}`,
+                input.skills?.length && `Skills: ${input.skills.join(', ')}`,
+                input.requirements?.length && `Requirements: ${input.requirements.join('; ')}`,
+                '\nWrite Markdown with the sections "About the role", "What you will do" and "What you bring".',
+              ]
+                .filter(Boolean)
+                .join('\n'),
+            },
+          ],
+          { temperature: 0.6 },
+        );
+        return { jobDescription, source: 'ai' };
+      } catch (error) {
+        this.logger.error(`generateJobDescription failed: ${error.message}`);
+      }
     }
+    return { jobDescription: this.template(input), source: 'template' };
+  }
+
+  /** Null when the model is off or fails; callers then fall back to comparing skills. */
+  async assessFit(resumeText: string, job: string): Promise<FitAssessment | null> {
+    if (!this.nim.isEnabled()) return null;
     try {
-      const user =
-        `Job Title: ${jobTitle}\n` +
-        (company ? `Company: ${company}\n` : '') +
-        (requirements?.length
-          ? `Additional Requirements: ${requirements.join(', ')}\n`
-          : '') +
-        '\nCreate a detailed job description with these sections:\n' +
-        '1. About the Role (2-3 sentences)\n' +
-        '2. Key Responsibilities (5-7 bullets)\n' +
-        '3. Required Qualifications (4-6 bullets)\n' +
-        '4. Preferred Qualifications (3-4 bullets)\n' +
-        '5. What We Offer (4-5 bullets)\n' +
-        '6. How to Apply\n\n' +
-        'Return clean Markdown with headings and bullets. Professional, engaging, ATS-friendly.';
-
-      return await this.nim.chat(
-        [
-          {
-            role: 'system',
-            content:
-              'You are an expert HR professional who writes world-class job descriptions.',
-          },
-          { role: 'user', content: user },
-        ],
-        { temperature: 0.7, maxTokens: 1800 },
+      const result = await this.nim.chatJSON<FitAssessment>(
+        'You are an expert recruiter. Judge only job-related evidence. Respond ONLY with valid JSON.',
+        `Assess how well this resume matches the job.\n\nJOB:\n${job}\n\nRESUME:\n${resumeText}\n\nReturn JSON: { "matchScore": <0-100>, "strengths": [string], "gaps": [string], "recommendation": string }`,
       );
+      const score = Number(result.matchScore);
+      if (!Number.isFinite(score)) throw new Error('no score in the answer');
+      return {
+        matchScore: Math.max(0, Math.min(100, Math.round(score))),
+        strengths: result.strengths || [],
+        gaps: result.gaps || [],
+        recommendation: result.recommendation || '',
+      };
     } catch (error) {
-      this.logger.error(`generateJobDescription failed: ${(error as Error).message}`);
-      return this.getMockJobDescription(jobTitle, company);
+      this.logger.error(`assessFit failed: ${error.message}`);
+      return null;
     }
   }
 
-  async analyzeResume(resumeText: string, jobDescription: string): Promise<any> {
-    if (!this.nim.isEnabled()) return this.getMockResumeAnalysis();
-    try {
-      return await this.nim.chatJSON(
-        'You are an expert recruiter. Respond ONLY with valid JSON, no prose.',
-        `Assess how well this resume matches the job.\n\nJOB DESCRIPTION:\n${jobDescription}\n\nRESUME:\n${resumeText}\n\nReturn JSON: { "matchScore": <0-100>, "strengths": [string], "gaps": [string], "recommendation": string }`,
-      );
-    } catch (error) {
-      this.logger.error(`analyzeResume failed: ${(error as Error).message}`);
-      return this.getMockResumeAnalysis();
-    }
-  }
-
-  async parseResume(resumeText: string): Promise<any> {
-    if (!this.nim.isEnabled()) return this.getMockParsedResume();
-    try {
-      return await this.nim.chatJSON(
-        'You are an expert resume parser. Respond ONLY with valid JSON.',
-        `Extract structured information from this resume.\n\nRESUME:\n${resumeText}\n\nReturn JSON:\n{\n  "summary": string,\n  "experience": [{ "company": string, "position": string, "startDate": string, "endDate": string, "description": string }],\n  "education": [{ "institution": string, "degree": string, "field": string, "year": string }],\n  "skills": [string],\n  "certifications": [string]\n}\nEmpty arrays/strings for missing fields.`,
-        { maxTokens: 2500 },
-      );
-    } catch (error) {
-      this.logger.error(`parseResume failed: ${(error as Error).message}`);
-      return this.getMockParsedResume();
-    }
-  }
-
-  private getMockJobDescription(title: string, company?: string): string {
-    return `# ${title}
-
-## About the Role
-Join ${company || 'our team'} as a ${title}. We are looking for a passionate individual to drive innovation and success.
-
-## Key Responsibilities
-- Collaborate with cross-functional teams
-- Design and implement scalable solutions
-- Monitor performance and ensure reliability
-- Mentor junior team members
-
-## Required Qualifications
-- Bachelor's degree in related field
-- 3+ years of experience
-- Strong problem-solving skills
-- Excellent communication abilities
-
-## What We Offer
-- Competitive salary
-- Remote work options
-- Health insurance
-- Professional development budget`;
-  }
-
-  private getMockResumeAnalysis() {
-    return {
-      matchScore: 85,
-      strengths: ['Relevant experience', 'Strong educational background', 'Key skills present'],
-      gaps: ['Lack of specific certification'],
-      recommendation: 'Strong candidate, proceed to interview.',
-    };
-  }
-
-  private getMockParsedResume() {
-    return {
-      summary: 'Experienced professional with a strong track record.',
-      experience: [
-        {
-          company: 'Tech Corp',
-          position: 'Senior Developer',
-          startDate: '2020',
-          endDate: 'Present',
-          description: 'Led development of key features.',
-        },
-      ],
-      education: [
-        {
-          institution: 'State University',
-          degree: 'Bachelor of Science',
-          field: 'Computer Science',
-          year: '2019',
-        },
-      ],
-      skills: ['JavaScript', 'TypeScript', 'React', 'Node.js'],
-      certifications: ['AWS Certified Solutions Architect'],
-    };
+  private template({ jobTitle, company, location, skills, requirements }: JobDescriptionInput): string {
+    const bring = [...(requirements || []), ...(skills || []).map((s) => `Experience with ${s}`)];
+    const place = location ? ` in ${location}` : '';
+    return [
+      '## About the role',
+      `${company || 'We'} ${company ? 'is' : 'are'} looking for a ${jobTitle}${place}. [Describe the team and why this role exists.]`,
+      '## What you will do',
+      '- [Main responsibility]\n- [Second responsibility]\n- [Who you will work with]',
+      '## What you bring',
+      bring.length ? bring.map((b) => `- ${b}`).join('\n') : '- [Must-have skill or experience]',
+    ].join('\n\n');
   }
 }

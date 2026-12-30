@@ -1,172 +1,88 @@
 import * as React from 'react';
-import {
-  Body,
-  Button,
-  Container,
-  Head,
-  Hr,
-  Html,
-  Img,
-  Link,
-  Preview,
-  Section,
-  Text,
-} from '@react-email/components';
+import { Body, Button, Container, Head, Html, Img, Link, Preview, Section, Text } from '@react-email/components';
 
 /**
- * Workera email layout — inspired by the "Matte" template on demo.react.email.
- * Warm canvas, soft card shadow, serif display heading, sans-serif body,
- * single gradient CTA button. Every template in this folder uses this shell so
- * the brand reads consistently across OTP, welcome, application-status, etc.
- *
- * Children receive string placeholders like `{{userName}}` verbatim — Resend
- * substitutes them at send time.
+ * The parts every email is made of, in the colors of frontend/app/globals.css.
+ * Mail programs know neither its fonts nor modern layout, so this uses system
+ * fonts and tables. Look at all emails with `npm run preview:emails`.
  */
-
-export const WORKERA_PALETTE = {
-  canvas: '#F6F3EE', // warm off-white
-  card: '#FFFFFF',
-  stroke: '#E8E3DA',
-  fg: '#1A1A1A',
-  fg2: '#5B5B5B',
-  muted: '#8A8A8A',
-  brand: '#10B981',
-  brandDark: '#047857',
-  inverted: '#FFFFFF',
+const COLOR = {
+  green: '#21c47b',
+  forest: '#0a7a47',
+  tint: '#e5f7ee',
+  ink: '#1b2126',
+  slate: '#586169',
+  line: '#dde1e5',
+  mist: '#f1f3f5',
+  white: '#ffffff',
 };
+const FONT = "'Red Hat Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 
-interface LayoutProps {
-  preview: string;
-  children: React.ReactNode;
-  footerNote?: React.ReactNode;
-  /** Absolute URL of the Workera logo; defaults to a public CDN copy. */
-  logoUrl?: string;
+/** Who an email comes from: the hiring company, or Workera itself. */
+export interface Brand {
+  name: string;
+  logoUrl?: string | null;
+}
+export const WORKERA: Brand = { name: 'Workera' };
+
+const site = () => process.env.FRONTEND_URL || 'http://localhost:3000';
+/** Nobody else can load pictures from a computer at home. */
+const isPublic = () => /^https:/.test(site()) && !/\/\/(localhost|127\.|192\.168\.|10\.)/.test(site());
+
+function Masthead({ brand }: { brand: Brand }) {
+  const own = brand === WORKERA;
+  const logo = own ? isPublic() && `${site()}/email/mark.png` : brand.logoUrl;
+  return (
+    <table role="presentation" cellPadding={0} cellSpacing={0} border={0} style={{ marginBottom: 20 }}>
+      <tbody>
+        <tr>
+          {logo && (
+            <td style={{ verticalAlign: 'middle', paddingRight: 10 }}>
+              <Img src={logo} alt="" height={own ? 28 : 36} style={{ display: 'block', border: 0, maxWidth: 160 }} />
+            </td>
+          )}
+          <td style={{ verticalAlign: 'middle', fontFamily: FONT, fontSize: 19, lineHeight: '28px', fontWeight: 700, color: COLOR.ink }}>
+            {brand.name}
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  );
 }
 
-// Public, working Workera icon logo (1:1 rounded square).
-export const WORKERA_LOGO_URL =
-  'https://raw.githubusercontent.com/ag508/Workera/main/frontend/public/images/brand/Workera_logo_icon.png';
+const small = { fontFamily: FONT, fontSize: 13, lineHeight: '20px', color: COLOR.slate, margin: '0 0 6px' };
+const quiet = { color: COLOR.slate, textDecoration: 'underline' };
 
-export function WorkeraLayout({
-  preview,
-  children,
-  footerNote,
-  logoUrl = WORKERA_LOGO_URL,
-}: LayoutProps) {
+export function Sheet({ brand, preview, footnote, unsubscribeUrl, answerLine, children }: {
+  brand: Brand;
+  /** What the inbox shows after the subject. */
+  preview: string;
+  footnote?: string;
+  unsubscribeUrl?: string;
+  /** Marks where the text of an answer ends. It has to come before everything else. */
+  answerLine?: string;
+  children: React.ReactNode;
+}) {
   return (
-    <Html>
+    <Html lang="en">
       <Head>
         <meta name="color-scheme" content="light only" />
         <meta name="supported-color-schemes" content="light" />
       </Head>
-      <Preview>{preview}</Preview>
-      <Body
-        style={{
-          backgroundColor: WORKERA_PALETTE.canvas,
-          margin: 0,
-          padding: 0,
-          fontFamily:
-            "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-          color: WORKERA_PALETTE.fg,
-        }}
-      >
-        <Container
-          style={{
-            maxWidth: '620px',
-            margin: '0 auto',
-            padding: '40px 16px 24px',
-          }}
-        >
-          {/* Masthead — 1:1 rounded-square icon + wordmark, centered. */}
-          <Section style={{ textAlign: 'center', paddingBottom: 28 }}>
-            <table
-              role="presentation"
-              cellPadding={0}
-              cellSpacing={0}
-              border={0}
-              align="center"
-              style={{ margin: '0 auto', borderCollapse: 'collapse' }}
-            >
-              <tr>
-                <td style={{ verticalAlign: 'middle', paddingRight: 12 }}>
-                  <Img
-                    src={logoUrl}
-                    alt="Workera"
-                    width={48}
-                    height={48}
-                    style={{
-                      display: 'block',
-                      border: 'none',
-                      borderRadius: 12,
-                    }}
-                  />
-                </td>
-                <td style={{ verticalAlign: 'middle' }}>
-                  <Text
-                    style={{
-                      margin: 0,
-                      fontSize: 24,
-                      fontWeight: 700,
-                      letterSpacing: '-0.02em',
-                      color: WORKERA_PALETTE.fg,
-                      lineHeight: '1',
-                    }}
-                  >
-                    Workera
-                  </Text>
-                </td>
-              </tr>
-            </table>
+      <Body style={{ backgroundColor: COLOR.mist, margin: 0, padding: 0, fontFamily: FONT, color: COLOR.ink }}>
+        {answerLine && <div style={{ ...small, fontSize: 12, textAlign: 'center', padding: '8px 16px 0', margin: 0 }}>{answerLine}</div>}
+        <Preview>{preview}</Preview>
+        <Container style={{ maxWidth: 580, margin: '0 auto', padding: '32px 16px' }}>
+          <Masthead brand={brand} />
+          <Section style={{ backgroundColor: COLOR.white, borderRadius: 14 }}>
+            <Section style={{ padding: '32px 32px 24px' }}>{children}</Section>
           </Section>
-
-          {/* Card */}
-          <Section
-            style={{
-              backgroundColor: WORKERA_PALETTE.card,
-              border: `1px solid ${WORKERA_PALETTE.stroke}`,
-              borderRadius: 12,
-              overflow: 'hidden',
-              boxShadow: '0 1px 2px rgba(26,26,26,0.04), 0 8px 24px rgba(26,26,26,0.04)',
-            }}
-          >
-            <Section style={{ padding: '40px 40px 32px' }}>{children}</Section>
-          </Section>
-
-          {/* Footer */}
-          <Section style={{ padding: '24px 8px 0', textAlign: 'center' }}>
-            {footerNote && (
-              <Text
-                style={{
-                  fontSize: 13,
-                  color: WORKERA_PALETTE.muted,
-                  margin: '0 0 12px 0',
-                  lineHeight: '1.6',
-                }}
-              >
-                {footerNote}
-              </Text>
-            )}
-            <Text
-              style={{
-                fontSize: 12,
-                color: WORKERA_PALETTE.muted,
-                margin: '0 0 8px 0',
-              }}
-            >
-              © {new Date().getFullYear()} Workera · Enterprise AI Recruitment
-            </Text>
-            <Text style={{ fontSize: 12, margin: 0 }}>
-              <Link href="{{privacyUrl}}" style={{ color: WORKERA_PALETTE.muted, textDecoration: 'none' }}>
-                Privacy
-              </Link>
-              <span style={{ color: WORKERA_PALETTE.stroke, padding: '0 8px' }}>·</span>
-              <Link href="{{termsUrl}}" style={{ color: WORKERA_PALETTE.muted, textDecoration: 'none' }}>
-                Terms
-              </Link>
-              <span style={{ color: WORKERA_PALETTE.stroke, padding: '0 8px' }}>·</span>
-              <Link href="{{unsubscribeUrl}}" style={{ color: WORKERA_PALETTE.muted, textDecoration: 'none' }}>
-                Unsubscribe
-              </Link>
+          <Section style={{ padding: '20px 4px 0' }}>
+            {footnote && <Text style={small}>{footnote}</Text>}
+            <Text style={small}>
+              {brand === WORKERA ? 'Workera, hiring in one place.' : `${brand.name} sent this email with Workera.`}{' '}
+              <Link href={`${site()}/privacy`} style={quiet}>Privacy</Link>
+              {unsubscribeUrl && <> <Link href={unsubscribeUrl} style={quiet}>Unsubscribe</Link></>}
             </Text>
           </Section>
         </Container>
@@ -175,153 +91,78 @@ export function WorkeraLayout({
   );
 }
 
-// ---- Shared primitives the per-template files compose ----
+export const Title = ({ children }: { children: React.ReactNode }) => (
+  <Text style={{ fontFamily: FONT, fontSize: 26, lineHeight: '33px', fontWeight: 700, color: COLOR.ink, margin: '0 0 16px' }}>{children}</Text>
+);
 
-export function DisplayHeading({ children }: { children: React.ReactNode }) {
-  return (
-    <Text
-      style={{
-        fontFamily:
-          "'Fraunces', Georgia, 'Times New Roman', serif",
-        fontSize: 40,
-        fontWeight: 400,
-        lineHeight: '1.1',
-        color: WORKERA_PALETTE.fg,
-        margin: '0 0 16px 0',
-        letterSpacing: '-0.02em',
-      }}
-    >
-      {children}
-    </Text>
-  );
-}
+export const P = ({ children, soft }: { children: React.ReactNode; soft?: boolean }) => (
+  <Text style={{ fontFamily: FONT, fontSize: soft ? 14 : 16, lineHeight: soft ? '22px' : '25px', color: soft ? COLOR.slate : COLOR.ink, margin: '0 0 16px' }}>{children}</Text>
+);
 
-export function Eyebrow({ children }: { children: React.ReactNode }) {
-  return (
-    <Text
-      style={{
-        fontSize: 12,
-        fontWeight: 600,
-        letterSpacing: '0.12em',
-        textTransform: 'uppercase',
-        color: WORKERA_PALETTE.brandDark,
-        margin: '0 0 14px 0',
-      }}
-    >
-      {children}
-    </Text>
-  );
-}
-
-export function Lede({ children }: { children: React.ReactNode }) {
-  return (
-    <Text
-      style={{
-        fontSize: 16,
-        lineHeight: '1.6',
-        color: WORKERA_PALETTE.fg2,
-        margin: '0 0 14px 0',
-      }}
-    >
-      {children}
-    </Text>
-  );
-}
-
-export function BodyText({ children }: { children: React.ReactNode }) {
-  return (
-    <Text
-      style={{
-        fontSize: 15,
-        lineHeight: '1.65',
-        color: WORKERA_PALETTE.fg2,
-        margin: '0 0 14px 0',
-      }}
-    >
-      {children}
-    </Text>
-  );
-}
-
-export function CtaButton({
-  href,
-  children,
-}: {
-  href: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <Button
-      href={href}
-      style={{
-        backgroundColor: WORKERA_PALETTE.brand,
-        color: WORKERA_PALETTE.inverted,
-        fontSize: 15,
-        fontWeight: 600,
-        padding: '14px 24px',
-        borderRadius: 10,
-        textDecoration: 'none',
-        display: 'inline-block',
-      }}
-    >
+export const Action = ({ href, children }: { href: string; children: React.ReactNode }) => (
+  <Section style={{ padding: '4px 0 20px' }}>
+    <Button href={href} style={{ backgroundColor: COLOR.forest, color: COLOR.white, fontFamily: FONT, fontSize: 16, lineHeight: '24px', fontWeight: 600, padding: '11px 22px', borderRadius: 8, textDecoration: 'none' }}>
       {children}
     </Button>
+  </Section>
+);
+
+/** Values that are missing leave their line out. */
+export function Facts({ rows }: { rows: [string, string | undefined][] }) {
+  const cell = { fontFamily: FONT, fontSize: 15, lineHeight: '22px', padding: '10px 0', borderTop: `1px solid ${COLOR.line}`, verticalAlign: 'top' as const };
+  return (
+    <table className="facts" width="100%" cellPadding={0} cellSpacing={0} border={0} style={{ margin: '4px 0 22px', borderBottom: `1px solid ${COLOR.line}` }}>
+      <tbody>
+        {rows.filter(([, value]) => value).map(([label, value]) => (
+          <tr key={label}>
+            <td width={112} style={{ ...cell, color: COLOR.slate, paddingRight: 12 }}>{label}</td>
+            <td style={{ ...cell, color: COLOR.ink, fontWeight: 600 }}>{value}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
-export function InfoCard({ children }: { children: React.ReactNode }) {
-  return (
-    <Section
-      style={{
-        backgroundColor: WORKERA_PALETTE.canvas,
-        borderRadius: 10,
-        padding: '20px 24px',
-        margin: '20px 0',
-      }}
-    >
-      {children}
-    </Section>
-  );
-}
+/** The one thing to remember: a time, or a code. */
+export const Highlight = ({ main, more, code }: { main: string; more?: string; code?: boolean }) => (
+  <Section style={{ backgroundColor: COLOR.tint, borderRadius: 8, padding: '16px 20px', margin: '4px 0 20px' }}>
+    <Text style={{ fontFamily: FONT, fontSize: code ? 32 : 19, lineHeight: code ? '40px' : '27px', letterSpacing: code ? '6px' : 0, fontWeight: 700, color: COLOR.ink, margin: 0 }}>{main}</Text>
+    {more && <Text style={{ fontFamily: FONT, fontSize: 16, lineHeight: '24px', color: COLOR.ink, margin: 0 }}>{more}</Text>}
+  </Section>
+);
 
-export function CodeBox({ code }: { code: string }) {
-  return (
-    <Section
-      style={{
-        backgroundColor: WORKERA_PALETTE.canvas,
-        borderRadius: 12,
-        padding: '28px 20px',
-        margin: '24px 0',
-        textAlign: 'center',
-      }}
-    >
-      <Text
-        style={{
-          fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
-          fontSize: 38,
-          fontWeight: 600,
-          letterSpacing: '0.3em',
-          color: WORKERA_PALETTE.fg,
-          margin: 0,
-        }}
-      >
-        {code}
-      </Text>
-    </Section>
-  );
-}
-
-export function KeyValue({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <Text style={{ margin: '0 0 8px 0', fontSize: 14, lineHeight: '1.5' }}>
-      <span style={{ color: WORKERA_PALETTE.muted, display: 'inline-block', minWidth: 88 }}>
-        {label}
-      </span>
-      <span style={{ color: WORKERA_PALETTE.fg, fontWeight: 500 }}>{value}</span>
+/** How far an application has come. */
+export const Progress = ({ step, of, label }: { step: number; of: number; label: string }) => (
+  <Section style={{ margin: '4px 0 20px' }}>
+    <table role="presentation" width="100%" cellPadding={0} cellSpacing={0} border={0} data-skip-in-text="true" style={{ tableLayout: 'fixed' }}>
+      <tbody>
+        <tr>
+          {Array.from({ length: of }, (_, i) => (
+            <td key={i} width={`${100 / of}%`} style={{ padding: '0 2px' }}>
+              <div style={{ height: 8, lineHeight: '8px', fontSize: 1, borderRadius: 4, backgroundColor: i < step - 1 ? COLOR.forest : i === step - 1 ? COLOR.green : COLOR.line }}>&nbsp;</div>
+            </td>
+          ))}
+        </tr>
+      </tbody>
+    </table>
+    <Text style={{ ...small, fontSize: 14, margin: '8px 0 0' }}>
+      <strong style={{ color: COLOR.ink }}>{label}</strong>, step {step} of {of}
     </Text>
-  );
-}
+  </Section>
+);
 
-export function DividerRule() {
-  return <Hr style={{ border: 'none', borderTop: `1px solid ${WORKERA_PALETTE.stroke}`, margin: '24px 0' }} />;
-}
+/** What a person wrote, with their line breaks. */
+export const Quote = ({ children }: { children: string }) => (
+  <Section style={{ borderLeft: `3px solid ${COLOR.green}`, padding: '2px 0 2px 16px', margin: '4px 0 22px' }}>
+    <Text style={{ fontFamily: FONT, fontSize: 16, lineHeight: '25px', color: COLOR.ink, margin: 0 }}><Lines text={children} /></Text>
+  </Section>
+);
+
+export const Lines = ({ text }: { text: string }) => (
+  <>
+    {text.split('\n').map((line, i) => (
+      <React.Fragment key={i}>{i > 0 && <br />}{line}</React.Fragment>
+    ))}
+  </>
+);

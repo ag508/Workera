@@ -1,13 +1,13 @@
 import { Global, Module } from '@nestjs/common';
-import { AiService } from './ai.service';
 import { AiController } from './ai.controller';
-import { AIRankingService } from './ai-ranking.service';
+import { AiService } from './ai.service';
+import { EmbeddingService } from './embedding.service';
 import { NvidiaNimService } from './nvidia-nim.service';
 
 @Global()
 @Module({
   controllers: [AiController],
-  providers: [NvidiaNimService, AiService, AIRankingService],
-  exports: [NvidiaNimService, AiService, AIRankingService],
+  providers: [NvidiaNimService, EmbeddingService, AiService],
+  exports: [NvidiaNimService, EmbeddingService, AiService],
 })
 export class AiModule {}

@@ -1,57 +1,94 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { isEmail } from 'class-validator';
+import { DataSource } from 'typeorm';
+import { seal, unseal } from '../common/secrets';
+import { OutgoingEmail } from '../database/entities/outgoing-email.entity';
+import { Tenant } from '../database/entities/tenant.entity';
+import { User } from '../database/entities/user.entity';
 import * as nodemailer from 'nodemailer';
 import { Resend } from 'resend';
-import { render as renderReactEmail } from '@react-email/render';
-import * as React from 'react';
-import { EMAIL_TEMPLATES, EmailTemplateId } from './email-templates';
-import { REACT_EMAIL_TEMPLATES } from './react-templates';
-import { ResendTemplatesService } from './resend-templates.service';
+import { ANSWER_LINE, Answers } from './answers';
+import * as templates from './react-templates';
 
-/** Minimal HTML→text for email plaintext alternatives. */
-function htmlToPlainText(html: string): string {
-  return html
-    .replace(/<style[\s\S]*?<\/style>/gi, '')
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n\n')
-    .replace(/<\/?[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/\n{3,}/g, '\n\n')
-    .replace(/[ \t]+/g, ' ')
-    .trim();
-}
+/** Shown as the sender, so it must not break out of the name. */
+const plainName = (name: string) => name.replace(/["<>\\\r\n,;:@]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** Nobody has these. The demo company uses them, and bounces hurt the sender's reputation. */
+const MADE_UP = /@example\.(com|net|org)$/i;
+
+/** After each failed try. Then every three hours, until the email is no longer of use. */
+const WAIT_SECONDS = [10, 60, 300, 900, 3600];
+const WAIT_LONGEST_SECONDS = 3 * 3600;
+const KEEP_MS = 3 * 86400000;
+/** Longer than sending takes. After that, the server that was sending it must have stopped. */
+const SENDING_MS = 5 * 60000;
 
 export interface SendEmailOptions {
-  to: string | string[];
-  subject?: string;
+  to: string;
+  subject: string;
   html?: string;
   text?: string;
-  cc?: string | string[];
-  bcc?: string | string[];
   replyTo?: string;
-  attachments?: Array<{
-    filename: string;
-    content: Buffer | string;
-    contentType?: string;
-  }>;
+  /** The company it is sent for: "Acme via Workera". */
+  onBehalfOf?: string;
+  /** Comes back in the headers of an answer, and says where it belongs. See `answers()`. */
+  reference?: string;
+  /** For bulk mail: adds the one-click unsubscribe headers. */
+  unsubscribeUrl?: string;
 }
 
-export interface SendTemplateEmailOptions {
-  to: string | string[];
-  templateId: EmailTemplateId;
-  data: Record<string, any>;
-  cc?: string | string[];
-  bcc?: string | string[];
-  attachments?: SendEmailOptions['attachments'];
+/** What happens to an email that cannot be sent at once. */
+export interface Waiting {
+  tenantId?: string;
+  /** Hears about it if the email is lost. Without one, the administrators do. */
+  teammate?: string;
+  quiet?: boolean;
+  /** A newer email to the same person with the same topic takes its place. */
+  topic?: string;
+  /** From then on the email is of no use. */
+  until?: Date;
+  /** Do not even try now, because the one before could not be sent either. */
+  notNow?: boolean;
 }
+
+const referenceHeaders = ({ reference }: SendEmailOptions): Record<string, string> =>
+  reference ? { References: `<${reference}.0@workera>` } : {};
+
+const unsubscribeHeaders = ({ unsubscribeUrl }: SendEmailOptions): Record<string, string> =>
+  unsubscribeUrl ? { 'List-Unsubscribe': `<${unsubscribeUrl}>` } : {};
+
+type Data<T extends (data: any) => unknown> = Parameters<T>[0];
+export interface SendResult {
+  /** The provider has the email, or Workera keeps it and goes on trying. */
+  success: boolean;
+  queued?: boolean;
+  /** Nobody keeps it, but another try may work. */
+  later?: boolean;
+  messageId?: string;
+  error?: string;
+}
+type Result = Promise<SendResult>;
+
+const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60000);
 
 type Provider = 'resend' | 'smtp' | 'none';
+
+interface AboutInterview {
+  id: string;
+  scheduledAt: Date;
+}
+/** Only the latest news about an interview counts, and only until it begins. */
+const about = ({ id, scheduledAt }: AboutInterview): Waiting => ({ topic: `interview ${id}`, until: scheduledAt });
+
+interface Sending extends Waiting {
+  answers?: Answers;
+  unsubscribeUrl?: string;
+  /** The sender keeps its own list, with this name for the email. */
+  onceAs?: string;
+  /** About a company, but in Workera's own name. */
+  fromWorkera?: boolean;
+}
 
 @Injectable()
 export class WorkeraEmailService {
@@ -65,8 +102,7 @@ export class WorkeraEmailService {
 
   constructor(
     private configService: ConfigService,
-    @Optional()
-    private readonly resendTemplates?: ResendTemplatesService,
+    private readonly dataSource: DataSource,
   ) {
     this.initializeProvider();
   }
@@ -106,7 +142,10 @@ export class WorkeraEmailService {
     const user = this.configService.get<string>('SMTP_USER') || this.configService.get<string>('SMTP_FROM');
     const pass = this.configService.get<string>('SMTP_PASSWORD');
 
-    if (!host || !user || !pass) {
+    // For a test mailbox on this computer, which has neither accounts nor encryption.
+    const plain = this.configService.get<string>('SMTP_TLS') === 'false';
+
+    if (!host || (!plain && (!user || !pass))) {
       this.logger.warn('SMTP not configured. Emails will be logged but not sent.');
       this.logger.warn(`Missing: ${!host ? 'SMTP_HOST ' : ''}${!user ? 'SMTP_USER/SMTP_FROM ' : ''}${!pass ? 'SMTP_PASSWORD' : ''}`);
       return false;
@@ -119,8 +158,9 @@ export class WorkeraEmailService {
         host,
         port: smtpPort,
         secure, // true for 465 (implicit TLS), false for 587 (STARTTLS)
-        auth: { user, pass },
-        requireTLS: !secure, // STARTTLS when not secure
+        auth: user && pass ? { user, pass } : undefined,
+        requireTLS: !secure && !plain, // STARTTLS when not secure
+        ignoreTLS: plain,
         tls: {
           rejectUnauthorized: false, // Accept self-signed/wildcard certs
           minVersion: 'TLSv1.2',
@@ -170,485 +210,286 @@ export class WorkeraEmailService {
   }
 
   /**
-   * Send a raw email
+   * Sends an email. It is saved first, so that neither a lost connection nor a
+   * restart loses it: `EmailRetryService` goes on with whatever is left.
    */
-  async sendEmail(options: SendEmailOptions): Promise<{ success: boolean; messageId?: string; error?: string }> {
-    const sender = this.getSender();
-    const toAddresses = Array.isArray(options.to) ? options.to.join(', ') : options.to;
-    const toArray = Array.isArray(options.to) ? options.to : [options.to];
+  async sendEmail(options: SendEmailOptions, waiting: Waiting = {}): Result {
+    // Subjects can hold one-time codes, which do not belong in a log.
+    this.logger.log(`Email "${options.subject.replace(/\d{4,}/g, '****')}" to ${options.to}`);
+    if (!this.isConfigured) return this.notSetUp(options);
+    const row = await this.keep(options, waiting);
+    if (waiting.notNow) return { success: true, queued: true };
+    return this.attempt(row, options);
+  }
 
-    this.logger.log(`📧 Email: "${options.subject}" to ${toAddresses}`);
-
+  /** For senders that keep their own list. The same key never becomes a second email. */
+  async sendOnce(options: SendEmailOptions, key: string): Result {
     if (!this.isConfigured) {
-      this.logger.warn('Email not sent (no provider configured). Content:');
-      this.logger.debug(`Subject: ${options.subject}`);
-      this.logger.debug(`HTML: ${options.html?.substring(0, 500)}...`);
-      return { success: true, messageId: 'dev-mode-no-send' };
+      const result = this.notSetUp(options);
+      return { ...result, later: !result.success };
     }
-
-    // Plain-text fallback (good for deliverability + accessibility).
-    const textBody =
-      options.text ||
-      (options.html ? htmlToPlainText(options.html) : undefined);
-
-    // ---------- Resend ----------
-    if (this.provider === 'resend' && this.resend) {
-      try {
-        const fromAddress = `${sender.name} <${sender.email}>`;
-        const attachments = options.attachments?.map((att) => ({
-          filename: att.filename,
-          content:
-            typeof att.content === 'string'
-              ? att.content
-              : Buffer.from(att.content),
-          contentType: att.contentType,
-        }));
-        const cc = options.cc
-          ? Array.isArray(options.cc)
-            ? options.cc
-            : [options.cc]
-          : undefined;
-        const bcc = options.bcc
-          ? Array.isArray(options.bcc)
-            ? options.bcc
-            : [options.bcc]
-          : undefined;
-
-        const { data, error } = await this.resend.emails.send({
-          from: fromAddress,
-          to: toArray,
-          cc,
-          bcc,
-          subject: options.subject || '(no subject)',
-          html: options.html,
-          text: textBody,
-          replyTo: options.replyTo || sender.email,
-          attachments,
-          headers: {
-            'X-Mailer': 'Workera/1.0',
-            'List-Unsubscribe': `<mailto:${sender.email}?subject=unsubscribe>`,
-            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-          },
-        });
-        if (error) {
-          this.logger.error(`❌ Resend send failed: ${error.message}`);
-          return { success: false, error: error.message };
-        }
-        this.logger.log(`✅ Email sent via Resend: ${data?.id}`);
-        return { success: true, messageId: data?.id };
-      } catch (err: any) {
-        this.logger.error(`❌ Resend threw: ${err?.message || err}`);
-        return { success: false, error: err?.message || String(err) };
-      }
-    }
-
-    // ---------- SMTP (nodemailer fallback) ----------
-    if (!this.transporter) {
-      return { success: false, error: 'No email transport configured' };
-    }
-    try {
-      const fromAddress = `"${sender.name}" <${sender.email}>`;
-      const mailOptions: nodemailer.SendMailOptions = {
-        from: fromAddress,
-        to: toAddresses,
-        subject: options.subject,
-        text: textBody,
-        html: options.html,
-        replyTo: options.replyTo || sender.email,
-        // Envelope (MAIL FROM) matches header From so SPF aligns.
-        envelope: {
-          from: sender.email,
-          to: toAddresses,
-        },
-        // Generate a Message-ID from our sending domain so Gmail treats the
-        // message as coming from a stable source.
-        messageId: `<${Date.now()}.${Math.random().toString(36).slice(2)}@${sender.email.split('@')[1]}>`,
-        date: new Date(),
-        headers: {
-          'X-Mailer': 'Workera/1.0',
-          'Auto-Submitted': 'auto-generated',
-          // One-click unsubscribe (helps inbox placement). Safe for dev.
-          'List-Unsubscribe': `<mailto:${sender.email}?subject=unsubscribe>`,
-          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-        },
-      };
-
-      if (options.cc) {
-        mailOptions.cc = Array.isArray(options.cc) ? options.cc.join(', ') : options.cc;
-      }
-
-      if (options.bcc) {
-        mailOptions.bcc = Array.isArray(options.bcc) ? options.bcc.join(', ') : options.bcc;
-      }
-
-      if (options.attachments) {
-        mailOptions.attachments = options.attachments.map(att => ({
-          filename: att.filename,
-          content: att.content,
-          contentType: att.contentType,
-        }));
-      }
-
-      const result = await this.transporter.sendMail(mailOptions);
-      this.logger.log(`✅ Email sent: ${result.messageId}`);
-
-      return { success: true, messageId: result.messageId };
-    } catch (error: any) {
-      this.logger.error(`❌ Failed to send email: ${error.message}`);
-      return { success: false, error: error.message };
-    }
+    const { refused, ...result } = await this.deliver(options, key);
+    return { ...result, later: !result.success && !refused };
   }
 
-  /**
-   * Send email using a template
-   */
-  async sendTemplateEmail(options: SendTemplateEmailOptions): Promise<{ success: boolean; messageId?: string; error?: string }> {
-    const template = EMAIL_TEMPLATES[options.templateId];
-
-    if (!template) {
-      return { success: false, error: `Template not found: ${options.templateId}` };
+  /** One try with a saved email, which then goes, waits or is given up. */
+  async attempt(row: OutgoingEmail, options: SendEmailOptions): Result {
+    const { refused, ...result } = await this.deliver(options, row.id);
+    if (result.success) {
+      await this.outgoing.delete(row.id);
+      return result;
     }
+    if (refused) {
+      await this.giveUp(row, result.error);
+      return result;
+    }
+    const wait = WAIT_SECONDS[row.attempts] ?? WAIT_LONGEST_SECONDS;
+    const nextTryAt = new Date(Math.min(Date.now() + wait * 1000, row.keepUntil.getTime()));
+    await this.outgoing.update(row.id, { attempts: row.attempts + 1, nextTryAt, error: result.error });
+    return { success: true, queued: true, error: result.error };
+  }
 
-    const data = {
-      ...options.data,
-      privacyUrl: options.data.privacyUrl || 'https://workera.ai/privacy',
-      termsUrl: options.data.termsUrl || 'https://workera.ai/terms',
-      unsubscribeUrl: options.data.unsubscribeUrl || 'https://workera.ai/unsubscribe',
-    };
+  async giveUp({ id, attempts }: OutgoingEmail, error: string): Promise<void> {
+    await this.outgoing.update(id, { lost: true, attempts: attempts + 1, error });
+  }
 
-    // Interpolate subject locally (Resend templates don't carry the subject).
-    const subject = this.interpolate(template.subject, data);
+  /** Nothing when the server's secret has changed since. */
+  open(row: OutgoingEmail): SendEmailOptions | undefined {
+    const content = unseal(row.content);
+    return content ? JSON.parse(content) : undefined;
+  }
 
-    // Fast path: Resend provider + a synced Resend template ID → send via the
-    // stored template (Resend renders server-side using its own engine).
-    const resendId =
-      this.provider === 'resend' && this.resendTemplates?.isReady()
-        ? this.resendTemplates.getTemplateId(options.templateId)
-        : null;
+  /** How many of a company's emails wait for another try, and why. */
+  async waiting(tenantId: string): Promise<{ count: number; error?: string }> {
+    const [rows, count] = await this.outgoing
+      .createQueryBuilder('email')
+      .where('email.tenantId = :tenantId AND NOT email.lost', { tenantId })
+      .andWhere(`(email.attempts > 0 OR email.createdAt < now() - interval '1 minute')`)
+      .orderBy('email.error', 'ASC', 'NULLS LAST')
+      .take(1)
+      .getManyAndCount();
+    return { count, error: rows[0]?.error || undefined };
+  }
 
-    if (this.provider === 'resend' && this.resend && resendId) {
-      return this.sendViaResendTemplate({
+  private get outgoing() {
+    return this.dataSource.getRepository(OutgoingEmail);
+  }
+
+  private async keep(
+    options: SendEmailOptions,
+    { tenantId, teammate, quiet, topic, until, notNow }: Waiting,
+  ): Promise<OutgoingEmail> {
+    if (topic) await this.outgoing.delete({ to: options.to, topic });
+    return this.outgoing.save(
+      this.outgoing.create({
+        tenantId,
         to: options.to,
-        cc: options.cc,
-        bcc: options.bcc,
-        subject,
-        templateId: resendId,
-        variables: data,
-        attachments: options.attachments,
-      });
-    }
-
-    // Fallback: render the React-Email template locally (branded design).
-    // If no React template exists for this ID, fall back to legacy HTML.
-    let htmlContent: string;
-    const reactTmpl = (REACT_EMAIL_TEMPLATES as any)[options.templateId];
-    if (reactTmpl) {
-      try {
-        const raw = await renderReactEmail(
-          React.createElement(reactTmpl.Component, {}),
-          { pretty: false },
-        );
-        htmlContent = this.interpolate(raw, data);
-      } catch (err) {
-        this.logger.warn(
-          `React render failed for ${options.templateId}, using legacy HTML: ${(err as Error).message}`,
-        );
-        htmlContent = this.interpolate(template.htmlContent, data);
-        htmlContent = htmlContent.replace(
-          /{{#if (\w+)}}([\s\S]*?){{\/if}}/g,
-          (_m, variable, content) => (data[variable] ? content : ''),
-        );
-      }
-    } else {
-      htmlContent = this.interpolate(template.htmlContent, data);
-      htmlContent = htmlContent.replace(
-        /{{#if (\w+)}}([\s\S]*?){{\/if}}/g,
-        (_m, variable, content) => (data[variable] ? content : ''),
-      );
-    }
-
-    return this.sendEmail({
-      to: options.to,
-      subject,
-      html: htmlContent,
-      cc: options.cc,
-      bcc: options.bcc,
-      attachments: options.attachments,
-    });
-  }
-
-  private interpolate(text: string, data: Record<string, any>): string {
-    return text.replace(/\{\{\s*([A-Za-z0-9_\.]+)\s*\}\}/g, (_m, key) =>
-      data[key] !== undefined && data[key] !== null ? String(data[key]) : '',
+        topic,
+        teammate,
+        quiet,
+        content: seal(JSON.stringify(options)),
+        nextTryAt: new Date(Date.now() + (notNow ? 0 : SENDING_MS)),
+        keepUntil: until || new Date(Date.now() + KEEP_MS),
+      }),
     );
   }
 
-  private async sendViaResendTemplate(opts: {
-    to: string | string[];
-    cc?: string | string[];
-    bcc?: string | string[];
-    subject: string;
-    templateId: string;
-    variables: Record<string, any>;
-    attachments?: SendEmailOptions['attachments'];
-  }): Promise<{ success: boolean; messageId?: string; error?: string }> {
-    if (!this.resend) {
-      return { success: false, error: 'Resend client not initialized' };
+  private notSetUp(options: SendEmailOptions): SendResult {
+    if (process.env.NODE_ENV === 'production') {
+      this.logger.error('Email not sent: no provider is configured');
+      return { success: false, error: 'Email is not set up on this server' };
     }
+    this.logger.warn('Email not sent (no provider configured). Content:');
+    this.logger.debug(`Subject: ${options.subject}`);
+    this.logger.debug(`HTML: ${options.html?.substring(0, 500)}...`);
+    return { success: true, messageId: 'dev-mode-no-send' };
+  }
+
+  /** `refused`: the provider does not want this very email, so trying again is useless. */
+  private async deliver(options: SendEmailOptions, key: string): Promise<SendResult & { refused?: boolean }> {
     const sender = this.getSender();
-    const toArray = Array.isArray(opts.to) ? opts.to : [opts.to];
-    const cc = opts.cc ? (Array.isArray(opts.cc) ? opts.cc : [opts.cc]) : undefined;
-    const bcc = opts.bcc ? (Array.isArray(opts.bcc) ? opts.bcc : [opts.bcc]) : undefined;
-
-    // Resend expects string values only; coerce all non-strings.
-    const variables: Record<string, string> = {};
-    for (const [k, v] of Object.entries(opts.variables)) {
-      variables[k] = v === undefined || v === null ? '' : String(v);
-    }
-
-    const attachments = opts.attachments?.map((att) => ({
-      filename: att.filename,
-      content: typeof att.content === 'string' ? att.content : Buffer.from(att.content),
-      contentType: att.contentType,
-    }));
-
+    if (options.onBehalfOf) sender.name = `${plainName(options.onBehalfOf)} via ${sender.name}`;
+    const { to, subject, html, text } = options;
+    const headers = {
+      'X-Mailer': 'Workera/1.0',
+      'Auto-Submitted': 'auto-generated',
+      ...referenceHeaders(options),
+      ...unsubscribeHeaders(options),
+    };
+    const replyTo = options.replyTo || sender.email;
     try {
-      this.logger.log(`📧 Template email: "${opts.subject}" to ${toArray.join(', ')} via Resend template ${opts.templateId}`);
-      const { data, error } = await (this.resend.emails.send as any)({
-        from: `${sender.name} <${sender.email}>`,
-        to: toArray,
-        cc,
-        bcc,
-        subject: opts.subject,
-        replyTo: sender.email,
-        template: {
-          id: opts.templateId,
-          variables,
-        },
-        attachments,
-        headers: {
-          'X-Mailer': 'Workera/1.0',
-          'List-Unsubscribe': `<mailto:${sender.email}?subject=unsubscribe>`,
-          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-        },
-      });
-      if (error) {
-        this.logger.error(`❌ Resend template send failed: ${error.message}`);
-        return { success: false, error: error.message };
+      if (this.provider === 'resend') {
+        if (MADE_UP.test(to)) {
+          this.logger.warn(`Not sent: ${to} is a made-up address`);
+          return { success: true, messageId: 'made-up-address' };
+        }
+        const { data, error } = await this.resend.emails.send(
+          { from: `${sender.name} <${sender.email}>`, to, subject, html, text, replyTo, headers },
+          // With another sender address it counts as another email.
+          { idempotencyKey: `${key}/${sender.email}` },
+        );
+        if (error) {
+          this.logger.error(`❌ Resend send failed: ${error.message}`);
+          const refused = [400, 422].includes(error.statusCode) && error.name !== 'invalid_from_address';
+          return { success: false, error: error.message, refused };
+        }
+        this.logger.log(`✅ Email sent via Resend: ${data?.id}`);
+        return { success: true, messageId: data?.id };
       }
-      this.logger.log(`✅ Template email sent via Resend: ${data?.id}`);
-      return { success: true, messageId: data?.id };
-    } catch (err: any) {
-      this.logger.error(`❌ Resend template threw: ${err?.message || err}`);
-      return { success: false, error: err?.message || String(err) };
+      const { messageId } = await this.transporter.sendMail({
+        from: `"${sender.name}" <${sender.email}>`,
+        to,
+        subject,
+        text,
+        html,
+        replyTo,
+        // Envelope (MAIL FROM) matches header From so SPF aligns.
+        envelope: { from: sender.email, to },
+        // From our sending domain, and the same again on a second try.
+        messageId: `<${options.reference ? `${options.reference}.` : ''}${key}@${sender.email.split('@')[1]}>`,
+        date: new Date(),
+        headers,
+      });
+      this.logger.log(`✅ Email sent: ${messageId}`);
+      return { success: true, messageId };
+    } catch (error: any) {
+      this.logger.error(`❌ Failed to send email: ${error.message}`);
+      // A wrong password or sender is a matter of settings, and can be put right.
+      const settings = error.code === 'EAUTH' || error.command === 'MAIL FROM';
+      return { success: false, error: error.message, refused: error.responseCode >= 500 && !settings };
     }
   }
 
-  // ============================================================================
-  // CONVENIENCE METHODS
-  // ============================================================================
-
   /**
-   * Send OTP verification email
+   * Where answers to an email go: into the connected mailbox, from which they
+   * are added to the conversation, or else to the person's own address.
    */
-  async sendOTP(email: string, userName: string, otpCode: string, expiryMinutes: number = 10): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'OTP_VERIFICATION',
-      data: { userName, otpCode, expiryMinutes },
+  async answers({ tenantId, email, threadId }: Answers): Promise<{ replyTo: string; reference?: string }> {
+    const { manager } = this.dataSource;
+    const tenant = await manager.findOneBy(Tenant, { id: tenantId });
+    const mailbox = (tenant?.settings as any)?.jobBoards?.mailbox;
+    if (!mailbox?.on || !isEmail(mailbox.user)) return { replyTo: email };
+    if (threadId) return { replyTo: mailbox.user, reference: `workera.t.${threadId}` };
+    const user = await manager.findOneBy(User, { tenantId, email });
+    return user ? { replyTo: mailbox.user, reference: `workera.u.${user.id}` } : { replyTo: email };
+  }
+
+  /** False in development without credentials, where messages are only logged. */
+  isReady(): boolean {
+    return this.isConfigured;
+  }
+
+  // ---- From Workera, to teammates and about logins ------------------------------------
+
+  sendOTP(email: string, userName: string, otpCode: string, expiryMinutes = 10): Result {
+    return this.send(email, templates.otp({ userName, otpCode, expiryMinutes }), {
+      topic: 'code',
+      until: inMinutes(expiryMinutes),
     });
   }
 
-  /**
-   * Send email verification link
-   */
-  async sendEmailVerification(email: string, userName: string, verificationLink: string, expiryHours: number = 24): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'EMAIL_VERIFICATION',
-      data: { userName, verificationLink, expiryHours },
+  sendInvitation(email: string, data: Data<typeof templates.invitation>, inviter: Answers): Result {
+    const { tenantId, email: teammate } = inviter;
+    return this.send(email, templates.invitation(data), { fromWorkera: true, tenantId, teammate, topic: 'invitation' });
+  }
+
+  sendWelcomeRecruiter(email: string, userName: string, dashboardUrl: string): Result {
+    return this.send(email, templates.welcomeRecruiter({ userName, dashboardUrl }));
+  }
+
+  /** For events without an email of their own. */
+  sendNotice(to: string, { path, ...notice }: { title: string; body: string; path: string; action: string }): Result {
+    const url = `${process.env.FRONTEND_URL || 'http://localhost:3000'}${path}`;
+    return this.send(to, templates.notice({ ...notice, url }));
+  }
+
+  // ---- From the hiring company --------------------------------------------------------
+
+  sendWelcomeCandidate(email: string, data: Data<typeof templates.welcomeCandidate>, tenantId: string): Result {
+    return this.send(email, templates.welcomeCandidate(data), { tenantId, quiet: true });
+  }
+
+  sendPasswordReset(email: string, userName: string, resetLink: string, tenantId: string, expiryHours = 1): Result {
+    return this.send(email, templates.passwordReset({ userName, resetLink, expiryHours }), {
+      tenantId,
+      quiet: true,
+      topic: 'password',
+      until: inMinutes(expiryHours * 60),
     });
   }
 
-  /**
-   * Send welcome email to recruiter
-   */
-  async sendWelcomeRecruiter(email: string, userName: string, dashboardUrl: string): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'WELCOME_RECRUITER',
-      data: { userName, dashboardUrl },
-    });
+  sendApplicationSubmitted(email: string, data: Data<typeof templates.applicationSubmitted>, tenantId: string): Result {
+    return this.send(email, templates.applicationSubmitted(data), { tenantId });
   }
 
-  /**
-   * Send welcome email to candidate
-   */
-  async sendWelcomeCandidate(email: string, userName: string, portalUrl: string): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'WELCOME_CANDIDATE',
-      data: { userName, portalUrl },
-    });
+  sendApplicationStatusUpdate(email: string, data: Data<typeof templates.applicationStatusUpdate>, tenantId: string): Result {
+    return this.send(email, templates.applicationStatusUpdate(data), { tenantId });
   }
 
-  /**
-   * Send application submitted confirmation
-   */
-  async sendApplicationSubmitted(
+  sendInterviewScheduled(
     email: string,
-    data: {
-      candidateName: string;
-      jobTitle: string;
-      companyName: string;
-      applicationId: string;
-      submittedDate: string;
-      responseTime?: string;
-      trackingUrl: string;
-    },
-  ): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'APPLICATION_SUBMITTED',
-      data: { ...data, responseTime: data.responseTime || '5-7 business days' },
-    });
+    data: Omit<Data<typeof templates.interviewScheduled>, 'canReply'>,
+    interview: AboutInterview,
+    answers: Answers,
+  ): Result {
+    return this.send(email, templates.interviewScheduled({ ...data, canReply: true }), { answers, ...about(interview) });
   }
 
-  /**
-   * Send application status update
-   */
-  async sendApplicationStatusUpdate(
+  sendInterviewReminder(
     email: string,
-    data: {
-      candidateName: string;
-      jobTitle: string;
-      companyName: string;
-      previousStatus: string;
-      newStatus: string;
-      updateDate: string;
-      statusMessage?: string;
-      trackingUrl: string;
-    },
-  ): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'APPLICATION_STATUS_UPDATE',
-      data,
+    data: Omit<Data<typeof templates.interviewReminder>, 'canReply'>,
+    interview: AboutInterview & { tenantId: string },
+    answers?: Answers,
+  ): Result {
+    return this.send(email, templates.interviewReminder({ ...data, canReply: !!answers }), {
+      tenantId: interview.tenantId,
+      answers,
+      ...about(interview),
     });
   }
 
-  /**
-   * Send interview scheduled email
-   */
-  async sendInterviewScheduled(
+  sendInterviewCancelled(
     email: string,
-    data: {
-      candidateName: string;
-      jobTitle: string;
-      companyName: string;
-      interviewDate: string;
-      interviewTime: string;
-      timezone?: string;
-      interviewType: string;
-      duration: number;
-      interviewers: string;
-      meetingLink?: string;
-      location?: string;
-      notes?: string;
-      calendarLink?: string;
-    },
-  ): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'INTERVIEW_SCHEDULED',
-      data: { ...data, timezone: data.timezone || 'UTC' },
-    });
+    data: Data<typeof templates.interviewCancelled>,
+    interview: AboutInterview,
+    answers: Answers,
+  ): Result {
+    return this.send(email, templates.interviewCancelled(data), { answers, ...about(interview) });
   }
 
-  /**
-   * Send interview reminder
-   */
-  async sendInterviewReminder(
+  sendNewMessageNotification(email: string, data: Data<typeof templates.newMessage>, answers: Answers): Result {
+    return this.send(email, templates.newMessage(data), { answers });
+  }
+
+  sendOfferLetter(email: string, data: Data<typeof templates.offerLetter>, answers: Answers): Result {
+    return this.send(email, templates.offerLetter(data), { answers });
+  }
+
+  /** The team's own words, to several people. Each gets a link to stop such emails. */
+  sendLetter(
     email: string,
-    data: {
-      candidateName: string;
-      jobTitle: string;
-      companyName: string;
-      interviewDate: string;
-      interviewTime: string;
-      hoursUntil: number;
-      meetingLink?: string;
-      location?: string;
-      interviewers: string;
-    },
-  ): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'INTERVIEW_REMINDER',
-      data,
-    });
+    data: Data<typeof templates.letter>,
+    options: { tenantId: string; unsubscribeUrl: string; answers?: Answers; notNow?: boolean; onceAs?: string },
+  ): Result {
+    return this.send(email, templates.letter(data), options);
   }
 
-  /**
-   * Send new message notification
-   */
-  async sendNewMessageNotification(
-    email: string,
-    data: {
-      recipientName: string;
-      senderName: string;
-      companyName: string;
-      sentAt: string;
-      messagePreview: string;
-      messageUrl: string;
-    },
-  ): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'NEW_MESSAGE',
-      data,
-    });
+  private async send(to: string, template: templates.Email, options: Sending = {}): Result {
+    const { answers, unsubscribeUrl, onceAs, fromWorkera, ...waiting } = options;
+    const tenantId = waiting.tenantId ?? answers?.tenantId;
+    const [back, brand] = await Promise.all([
+      answers && this.answers(answers),
+      tenantId && !fromWorkera ? this.brand(tenantId) : undefined,
+    ]);
+    const content = await templates.compose(template, brand, { unsubscribeUrl, answerLine: back?.reference && ANSWER_LINE });
+    const email = { to, ...content, ...back, unsubscribeUrl, onBehalfOf: brand?.name };
+    if (onceAs) return this.sendOnce(email, onceAs);
+    return this.sendEmail(email, { teammate: answers?.email, ...waiting, tenantId });
   }
 
-  /**
-   * Send password reset email
-   */
-  async sendPasswordReset(email: string, userName: string, resetLink: string, expiryHours: number = 1): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'PASSWORD_RESET',
-      data: { userName, resetLink, expiryHours },
-    });
-  }
-
-  /**
-   * Send offer letter
-   */
-  async sendOfferLetter(
-    email: string,
-    data: {
-      candidateName: string;
-      jobTitle: string;
-      companyName: string;
-      department: string;
-      startDate: string;
-      compensation: string;
-      employmentType: string;
-      location?: string;
-      benefits?: string;
-      responseDeadline: string;
-      offerUrl: string;
-      senderName: string;
-      senderEmail: string;
-    },
-    attachment?: { filename: string; content: Buffer },
-  ): Promise<{ success: boolean; error?: string }> {
-    return this.sendTemplateEmail({
-      to: email,
-      templateId: 'OFFER_LETTER',
-      data,
-      attachments: attachment ? [{ ...attachment, contentType: 'application/pdf' }] : undefined,
-    });
+  private async brand(tenantId: string): Promise<templates.Brand | undefined> {
+    const tenant = await this.dataSource.manager.findOneBy(Tenant, { id: tenantId });
+    return tenant && { name: tenant.settings?.brandName || tenant.name, logoUrl: tenant.settings?.brandLogoUrl };
   }
 
   /**

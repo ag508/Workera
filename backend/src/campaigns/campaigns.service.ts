@@ -1,388 +1,329 @@
-import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { EmailCampaign, CampaignStatus, CampaignType, Candidate } from '../database/entities';
-import { NotificationsService } from '../notifications/notifications.service';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnModuleInit,
+} from '@nestjs/common';
+import { DataSource, In, LessThan, LessThanOrEqual, SelectQueryBuilder } from 'typeorm';
+import { ActivityFeedService } from '../activity-feed/activity-feed.service';
+import { AuthUser } from '../auth/decorators/current-user.decorator';
+import { ActivityType } from '../database/entities/activity-feed.entity';
+import { Candidate } from '../database/entities/candidate.entity';
+import {
+  CampaignRecipient,
+  CampaignStatus,
+  EmailCampaign,
+  RecipientCriteria,
+  RecipientStatus,
+} from '../database/entities/email-campaign.entity';
+import { Tenant } from '../database/entities/tenant.entity';
+import { readUnsubscribe, unsubscribeUrl } from '../email/unsubscribe';
+import { SendResult, WorkeraEmailService } from '../email/workera-email.service';
+import { SchedulerService } from '../scheduler/scheduler.service';
+import { CreateCampaignDto } from './campaigns.dto';
 
-export interface CampaignRecipient {
-  candidateId: string;
-  email: string;
-  firstName: string;
-  lastName: string;
-}
-
-export interface SendResult {
-  campaignId: string;
-  totalRecipients: number;
-  sent: number;
-  failed: number;
-  errors: string[];
-  startedAt: Date;
-  completedAt: Date;
-}
+const PAUSE_BETWEEN_EMAILS_MS = process.env.NODE_ENV === 'test' ? 0 : 100;
+const STUCK_AFTER_MS = 10 * 60000;
+const { DRAFT, SCHEDULED, SENDING, SENT, PAUSED, CANCELLED } = CampaignStatus;
 
 @Injectable()
-export class CampaignsService {
+export class CampaignsService implements OnModuleInit {
   private readonly logger = new Logger(CampaignsService.name);
-  private readonly RATE_LIMIT_PER_SECOND = 10; // 10 emails per second
-  private readonly BATCH_SIZE = 50; // Process 50 at a time
+  private readonly running = new Map<string, Promise<void>>();
 
   constructor(
-    @InjectRepository(EmailCampaign)
-    private campaignRepository: Repository<EmailCampaign>,
-    @InjectRepository(Candidate)
-    private candidateRepository: Repository<Candidate>,
-    private notificationsService: NotificationsService,
+    private readonly dataSource: DataSource,
+    private readonly email: WorkeraEmailService,
+    private readonly activity: ActivityFeedService,
+    private readonly scheduler: SchedulerService,
   ) {}
 
-  /**
-   * Create a new campaign
-   */
-  async createCampaign(data: {
-    name: string;
-    description?: string;
-    type: CampaignType;
-    subject: string;
-    htmlContent: string;
-    textContent: string;
-    recipientCriteria?: any;
-    scheduledAt?: Date;
-    tenantId: string;
-    createdBy?: string;
-  }): Promise<EmailCampaign> {
-    const campaign = this.campaignRepository.create({
-      ...data,
-      status: CampaignStatus.DRAFT,
-      totalRecipients: 0,
-      sentCount: 0,
-      deliveredCount: 0,
-      openedCount: 0,
-      clickedCount: 0,
-      failedCount: 0,
-    });
-
-    const saved = await this.campaignRepository.save(campaign);
-    this.logger.log(`Created campaign ${saved.id} for tenant ${data.tenantId}`);
-
-    return saved;
+  onModuleInit() {
+    this.scheduler.every(1, 'Campaigns', () => this.tick());
   }
 
-  /**
-   * Get all campaigns for a tenant
-   */
-  async getAllCampaigns(tenantId: string): Promise<EmailCampaign[]> {
-    return await this.campaignRepository.find({
-      where: { tenantId },
-      order: { createdAt: 'DESC' },
-    });
+  private get campaigns() {
+    return this.dataSource.getRepository(EmailCampaign);
   }
 
-  /**
-   * Get campaign by ID
-   */
-  async getCampaignById(id: string, tenantId: string): Promise<EmailCampaign | null> {
-    return await this.campaignRepository.findOne({
-      where: { id, tenantId },
-    });
+  private get recipients() {
+    return this.dataSource.getRepository(CampaignRecipient);
   }
 
-  /**
-   * Update campaign
-   */
-  async updateCampaign(
-    id: string,
-    tenantId: string,
-    updates: Partial<EmailCampaign>
-  ): Promise<EmailCampaign | null> {
-    const campaign = await this.getCampaignById(id, tenantId);
-    if (!campaign) {
-      return null;
-    }
+  // ---- Editing --------------------------------------------------------------------
 
-    // Don't allow updates to sent campaigns
-    if (campaign.status === CampaignStatus.SENT) {
-      throw new BadRequestException('Cannot update sent campaign');
-    }
-
-    Object.assign(campaign, updates);
-    return await this.campaignRepository.save(campaign);
+  list(tenantId: string): Promise<EmailCampaign[]> {
+    return this.campaigns.find({ where: { tenantId }, order: { createdAt: 'DESC' } });
   }
 
-  /**
-   * Get recipients based on campaign criteria
-   */
-  async getRecipients(campaign: EmailCampaign): Promise<CampaignRecipient[]> {
-    const criteria = campaign.recipientCriteria || {};
-    const queryBuilder = this.candidateRepository
-      .createQueryBuilder('candidate')
-      .where('candidate.tenantId = :tenantId', { tenantId: campaign.tenantId });
-
-    // Filter by candidate IDs
-    if (criteria.candidateIds && criteria.candidateIds.length > 0) {
-      queryBuilder.andWhere('candidate.id IN (:...ids)', { ids: criteria.candidateIds });
-    }
-
-    // Filter by skills
-    if (criteria.skills && criteria.skills.length > 0) {
-      queryBuilder.andWhere('candidate.skills && :skills', { skills: criteria.skills });
-    }
-
-    // Filter by location
-    if (criteria.location) {
-      queryBuilder.andWhere('candidate.location ILIKE :location', {
-        location: `%${criteria.location}%`,
-      });
-    }
-
-    // Filter by application status
-    if (criteria.applicationStatus && criteria.applicationStatus.length > 0) {
-      queryBuilder
-        .leftJoin('candidate.applications', 'application')
-        .andWhere('application.status IN (:...statuses)', {
-          statuses: criteria.applicationStatus,
-        });
-    }
-
-    // Filter by job IDs
-    if (criteria.jobIds && criteria.jobIds.length > 0) {
-      queryBuilder
-        .leftJoin('candidate.applications', 'app')
-        .andWhere('app.jobId IN (:...jobIds)', { jobIds: criteria.jobIds });
-    }
-
-    const candidates = await queryBuilder.getMany();
-
-    return candidates.map(c => ({
-      candidateId: c.id,
-      email: c.email,
-      firstName: c.firstName,
-      lastName: c.lastName,
-    }));
+  async get(id: string, tenantId: string): Promise<EmailCampaign> {
+    const campaign = await this.campaigns.findOneBy({ id, tenantId });
+    if (!campaign) throw new NotFoundException('Campaign not found');
+    return campaign;
   }
 
-  /**
-   * Schedule campaign for sending
-   */
-  async scheduleCampaign(
-    id: string,
-    tenantId: string,
-    scheduledAt: Date
-  ): Promise<EmailCampaign | null> {
-    const campaign = await this.getCampaignById(id, tenantId);
-    if (!campaign) {
-      return null;
-    }
-
-    // Get recipient count
-    const recipients = await this.getRecipients(campaign);
-
-    campaign.status = CampaignStatus.SCHEDULED;
-    campaign.scheduledAt = scheduledAt;
-    campaign.totalRecipients = recipients.length;
-
-    const updated = await this.campaignRepository.save(campaign);
-    this.logger.log(`Scheduled campaign ${id} for ${scheduledAt} with ${recipients.length} recipients`);
-
-    return updated;
-  }
-
-  /**
-   * Send campaign immediately with rate limiting
-   */
-  async sendCampaign(id: string, tenantId: string): Promise<SendResult> {
-    const campaign = await this.getCampaignById(id, tenantId);
-    if (!campaign) {
-      throw new NotFoundException('Campaign not found');
-    }
-
-    // Update status to sending
-    campaign.status = CampaignStatus.SENDING;
-    await this.campaignRepository.save(campaign);
-
-    const startedAt = new Date();
-    const recipients = await this.getRecipients(campaign);
-    const errors: string[] = [];
-    let sent = 0;
-    let failed = 0;
-
-    this.logger.log(`Starting to send campaign ${id} to ${recipients.length} recipients`);
-
-    // Process in batches with rate limiting
-    for (let i = 0; i < recipients.length; i += this.BATCH_SIZE) {
-      const batch = recipients.slice(i, i + this.BATCH_SIZE);
-
-      for (const recipient of batch) {
-        try {
-          // Personalize content
-          const personalizedHtml = this.personalizeContent(
-            campaign.htmlContent,
-            recipient
-          );
-          const personalizedText = this.personalizeContent(
-            campaign.textContent,
-            recipient
-          );
-
-          // Send email (using notification service)
-          // In production, this would use actual email service
-          await this.notificationsService.sendBulkNotification(
-            [recipient.email],
-            () => ({
-              subject: campaign.subject,
-              html: personalizedHtml,
-              text: personalizedText,
-            })
-          );
-
-          sent++;
-
-          // Rate limiting: wait to avoid hitting rate limits
-          await this.sleep(1000 / this.RATE_LIMIT_PER_SECOND);
-        } catch (error) {
-          failed++;
-          errors.push(`Failed to send to ${recipient.email}: ${error.message}`);
-          this.logger.error(`Failed to send to ${recipient.email}:`, error);
-        }
-      }
-
-      // Log progress
-      this.logger.log(`Campaign ${id}: Sent ${sent}/${recipients.length}`);
-    }
-
-    const completedAt = new Date();
-
-    // Update campaign status
-    campaign.status = CampaignStatus.SENT;
-    campaign.sentCount = sent;
-    campaign.failedCount = failed;
-    campaign.sentAt = completedAt;
-    await this.campaignRepository.save(campaign);
-
-    this.logger.log(
-      `Completed campaign ${id}: ${sent} sent, ${failed} failed in ${
-        (completedAt.getTime() - startedAt.getTime()) / 1000
-      }s`
+  create(user: AuthUser, dto: CreateCampaignDto): Promise<EmailCampaign> {
+    return this.campaigns.save(
+      this.campaigns.create({ ...dto, tenantId: user.tenantId, createdBy: user.userId }),
     );
+  }
 
+  async update(id: string, tenantId: string, dto: Partial<CreateCampaignDto>) {
+    await this.get(id, tenantId);
+    const changes = Object.fromEntries(Object.entries(dto).filter(([, v]) => v !== undefined));
+    if (Object.keys(changes).length) {
+      await this.move(id, [DRAFT, SCHEDULED], changes, 'edited');
+    }
+    return this.get(id, tenantId);
+  }
+
+  async delete(id: string, tenantId: string): Promise<void> {
+    const { status } = await this.get(id, tenantId);
+    if (status === SENDING) throw new BadRequestException('Pause the campaign before deleting it');
+    await this.campaigns.delete({ id, tenantId });
+  }
+
+  // ---- Recipients --------------------------------------------------------------------
+
+  async audience(tenantId: string, criteria: RecipientCriteria) {
+    const [sample, total] = await this.matching(tenantId, criteria)
+      .orderBy('candidate.createdAt', 'DESC')
+      .take(10)
+      .getManyAndCount();
     return {
+      total,
+      sample: sample.map(({ id, firstName, lastName, email }) => ({ id, firstName, lastName, email })),
+    };
+  }
+
+  /** The people actually emailed, with the outcome for each. */
+  async recipientList(id: string, tenantId: string): Promise<CampaignRecipient[]> {
+    await this.get(id, tenantId);
+    return this.recipients.find({ where: { campaignId: id }, order: { email: 'ASC' } });
+  }
+
+  private matching(tenantId: string, criteria: RecipientCriteria): SelectQueryBuilder<Candidate> {
+    const query = this.dataSource
+      .createQueryBuilder(Candidate, 'candidate')
+      .where('candidate.tenantId = :tenantId', { tenantId })
+      .andWhere('candidate.emailOptOut = false');
+    const { skills, location, applicationStatus, jobIds, candidateIds } = criteria || {};
+    if (candidateIds?.length) query.andWhere('candidate.id IN (:...candidateIds)', { candidateIds });
+    if (location) query.andWhere('candidate.location ILIKE :location', { location: `%${location}%` });
+    if (skills?.length) {
+      query.andWhere(
+        `EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(candidate.skills, '[]')::jsonb) skill
+                 WHERE LOWER(skill) IN (:...skills))`,
+        { skills: skills.map((s) => s.toLowerCase()) },
+      );
+    }
+    // One application has to satisfy both the job and the stage.
+    if (jobIds?.length || applicationStatus?.length) {
+      query.andWhere(
+        `EXISTS (SELECT 1 FROM applications a WHERE a."candidateId" = candidate.id
+           ${jobIds?.length ? 'AND a."jobId" IN (:...jobIds)' : ''}
+           ${applicationStatus?.length ? 'AND a.status::text IN (:...applicationStatus)' : ''})`,
+        { jobIds, applicationStatus },
+      );
+    }
+    return query;
+  }
+
+  // ---- Sending -------------------------------------------------------------------------
+
+  async schedule(id: string, tenantId: string, scheduledAt: Date) {
+    const campaign = await this.get(id, tenantId);
+    if (scheduledAt.getTime() <= Date.now()) {
+      throw new BadRequestException('Choose a time in the future');
+    }
+    this.requireEmail();
+    const { total } = await this.audience(tenantId, campaign.recipientCriteria);
+    if (!total) throw new BadRequestException('Nobody matches this audience');
+    await this.move(id, [DRAFT, SCHEDULED], { status: SCHEDULED, scheduledAt }, 'scheduled');
+    return this.get(id, tenantId);
+  }
+
+  async send(id: string, tenantId: string) {
+    const campaign = await this.get(id, tenantId);
+    this.requireEmail();
+    await this.start(campaign);
+    return this.get(id, tenantId);
+  }
+
+  async pause(id: string, tenantId: string) {
+    await this.get(id, tenantId);
+    await this.move(id, [SCHEDULED, SENDING], { status: PAUSED }, 'paused');
+    return this.get(id, tenantId);
+  }
+
+  async resume(id: string, tenantId: string) {
+    const { totalRecipients } = await this.get(id, tenantId);
+    this.requireEmail();
+    // One that was paused before it began waits for its time again, or starts now if that has passed.
+    await this.move(id, [PAUSED], { status: totalRecipients ? SENDING : SCHEDULED }, 'resumed');
+    if (totalRecipients) this.run(id);
+    else await this.tick();
+    return this.get(id, tenantId);
+  }
+
+  async cancel(id: string, tenantId: string) {
+    await this.get(id, tenantId);
+    await this.move(id, [SCHEDULED, SENDING, PAUSED], { status: CANCELLED }, 'cancelled');
+    return this.get(id, tenantId);
+  }
+
+  /** Starts what is due and picks up campaigns a stopped server left behind. */
+  async tick(): Promise<void> {
+    const due = await this.campaigns.findBy({
+      status: SCHEDULED,
+      scheduledAt: LessThanOrEqual(new Date()),
+    });
+    for (const campaign of due) {
+      try {
+        await this.start(campaign);
+      } catch (error) {
+        this.logger.warn(`Scheduled campaign ${campaign.id} did not start: ${error.message}`);
+        await this.campaigns.update({ id: campaign.id, status: SCHEDULED }, { status: DRAFT });
+      }
+    }
+    await this.recipients.update(
+      { status: RecipientStatus.SENDING, updatedAt: LessThan(new Date(Date.now() - STUCK_AFTER_MS)) },
+      {
+        status: RecipientStatus.FAILED,
+        error: 'Interrupted while sending. Not repeated, because it may have arrived.',
+      },
+    );
+    for (const { id } of await this.campaigns.findBy({ status: SENDING })) this.run(id);
+  }
+
+  /** Resolves when no campaign is being sent by this server. */
+  async idle(): Promise<void> {
+    while (this.running.size) await Promise.all(this.running.values());
+  }
+
+  private async start(campaign: EmailCampaign): Promise<void> {
+    const { id, tenantId } = campaign;
+    await this.dataSource.transaction(async (manager) => {
+      const { affected } = await manager.update(
+        EmailCampaign,
+        { id, status: In([DRAFT, SCHEDULED]) },
+        { status: SENDING },
+      );
+      if (!affected) throw new BadRequestException('This campaign has already been sent or stopped');
+      const people = await this.matching(tenantId, campaign.recipientCriteria).getMany();
+      if (!people.length) throw new BadRequestException('Nobody matches this audience');
+      await manager.save(
+        people.map(({ id: candidateId, email, firstName, lastName }) =>
+          manager.create(CampaignRecipient, { campaignId: id, candidateId, email, firstName, lastName }),
+        ),
+        { chunk: 500 },
+      );
+      await manager.update(EmailCampaign, id, { totalRecipients: people.length });
+    });
+    this.run(id);
+  }
+
+  private run(id: string): void {
+    if (this.running.has(id)) return;
+    const work = this.deliver(id)
+      .catch((error) => this.logger.error(`Campaign ${id} stopped: ${error.message}`))
+      .finally(() => this.running.delete(id));
+    this.running.set(id, work);
+  }
+
+  private async deliver(id: string): Promise<void> {
+    const campaign = await this.campaigns.findOneByOrFail({ id });
+    const tenant = await this.dataSource.manager.findOneByOrFail(Tenant, { id: campaign.tenantId });
+    for (let recipient = await this.claim(id); recipient; recipient = await this.claim(id)) {
+      const result = await this.email
+        .sendLetter(recipient.email, this.fill(campaign, recipient, tenant.name), {
+          tenantId: campaign.tenantId,
+          unsubscribeUrl: unsubscribeUrl(recipient.candidateId),
+          onceAs: recipient.id,
+        })
+        .catch((error): SendResult => ({ success: false, error: error.message }));
+      if (result.later) {
+        // Back on the list. The next `tick` goes on, unless the campaign is stopped until then.
+        await this.recipients.update(recipient.id, { status: RecipientStatus.PENDING, error: result.error });
+        return;
+      }
+      await this.recipients.update(recipient.id, {
+        status: result.success ? RecipientStatus.SENT : RecipientStatus.FAILED,
+        error: result.success ? null : result.error || 'Not accepted by the mail server',
+      });
+      await this.campaigns.increment({ id }, result.success ? 'sentCount' : 'failedCount', 1);
+      await new Promise((resolve) => setTimeout(resolve, PAUSE_BETWEEN_EMAILS_MS));
+    }
+    await this.finish(id);
+  }
+
+  /** Takes one person off the list, unless the campaign was paused. Safe with several servers. */
+  private async claim(id: string): Promise<CampaignRecipient | null> {
+    const [rows] = await this.dataSource.query(
+      `UPDATE campaign_recipients SET status = 'sending', "updatedAt" = now()
+        WHERE id = (SELECT r.id FROM campaign_recipients r
+                      JOIN email_campaigns c ON c.id::text = r."campaignId"::text
+                     WHERE c.id = $1 AND c.status = 'sending' AND r.status = 'pending'
+                     ORDER BY r."updatedAt" LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
+        RETURNING *`,
+      [id],
+    );
+    return rows[0] || null;
+  }
+
+  private async finish(id: string): Promise<void> {
+    const open = await this.recipients.existsBy({
       campaignId: id,
-      totalRecipients: recipients.length,
-      sent,
-      failed,
-      errors,
-      startedAt,
-      completedAt,
+      status: In([RecipientStatus.PENDING, RecipientStatus.SENDING]),
+    });
+    if (open) return;
+    const { affected } = await this.campaigns.update(
+      { id, status: SENDING },
+      { status: SENT, sentAt: new Date() },
+    );
+    if (!affected) return;
+    const campaign = await this.campaigns.findOneByOrFail({ id });
+    await this.activity.logActivity({
+      tenantId: campaign.tenantId,
+      activityType: ActivityType.CAMPAIGN_SENT,
+      entityType: 'campaign',
+      entityId: id,
+      entityName: campaign.name,
+      description: `Campaign ${campaign.name} was sent to ${campaign.sentCount} of ${campaign.totalRecipients} people`,
+    });
+  }
+
+  private fill(campaign: EmailCampaign, recipient: CampaignRecipient, companyName: string) {
+    const values: Record<string, string> = {
+      firstName: recipient.firstName,
+      lastName: recipient.lastName,
+      email: recipient.email,
+      companyName,
     };
+    const fill = (template: string) =>
+      template.replace(/{{\s*(\w+)\s*}}/g, (match, key) => values[key] ?? match);
+    return { subject: fill(campaign.subject), text: fill(campaign.textContent) };
   }
 
-  /**
-   * Pause a sending campaign
-   */
-  async pauseCampaign(id: string, tenantId: string): Promise<EmailCampaign | null> {
-    const campaign = await this.getCampaignById(id, tenantId);
-    if (!campaign) {
-      return null;
-    }
+  // ---- Unsubscribing --------------------------------------------------------------------
 
-    if (campaign.status !== CampaignStatus.SENDING) {
-      throw new BadRequestException('Can only pause sending campaigns');
-    }
-
-    campaign.status = CampaignStatus.PAUSED;
-    return await this.campaignRepository.save(campaign);
+  async unsubscribe(token: string): Promise<void> {
+    const candidateId = readUnsubscribe(token);
+    if (!candidateId) throw new BadRequestException('This unsubscribe link is not valid');
+    await this.dataSource.manager.update(Candidate, { id: candidateId }, { emailOptOut: true });
   }
 
-  /**
-   * Cancel a campaign
-   */
-  async cancelCampaign(id: string, tenantId: string): Promise<EmailCampaign | null> {
-    const campaign = await this.getCampaignById(id, tenantId);
-    if (!campaign) {
-      return null;
-    }
+  // ---- Helpers -----------------------------------------------------------------------------
 
-    if (campaign.status === CampaignStatus.SENT) {
-      throw new BadRequestException('Cannot cancel sent campaign');
+  private requireEmail() {
+    if (!this.email.isReady()) {
+      throw new BadRequestException('Email is not set up on this server, so nothing can be sent');
     }
-
-    campaign.status = CampaignStatus.CANCELLED;
-    return await this.campaignRepository.save(campaign);
   }
 
-  /**
-   * Get campaign statistics
-   */
-  async getCampaignStats(tenantId: string): Promise<{
-    totalCampaigns: number;
-    byCampaignStatus: Record<string, number>;
-    totalSent: number;
-    totalFailed: number;
-    averageOpenRate: number;
-    averageClickRate: number;
-  }> {
-    const campaigns = await this.getAllCampaigns(tenantId);
-
-    const stats = {
-      totalCampaigns: campaigns.length,
-      byCampaignStatus: {} as Record<string, number>,
-      totalSent: 0,
-      totalFailed: 0,
-      averageOpenRate: 0,
-      averageClickRate: 0,
-    };
-
-    let totalOpens = 0;
-    let totalClicks = 0;
-
-    for (const campaign of campaigns) {
-      stats.byCampaignStatus[campaign.status] =
-        (stats.byCampaignStatus[campaign.status] || 0) + 1;
-      stats.totalSent += campaign.sentCount;
-      stats.totalFailed += campaign.failedCount;
-      totalOpens += campaign.openedCount;
-      totalClicks += campaign.clickedCount;
-    }
-
-    if (stats.totalSent > 0) {
-      stats.averageOpenRate = (totalOpens / stats.totalSent) * 100;
-      stats.averageClickRate = (totalClicks / stats.totalSent) * 100;
-    }
-
-    return stats;
-  }
-
-  /**
-   * Personalize content with candidate data
-   */
-  private personalizeContent(content: string, recipient: CampaignRecipient): string {
-    return content
-      .replace(/{{firstName}}/g, recipient.firstName)
-      .replace(/{{lastName}}/g, recipient.lastName)
-      .replace(/{{email}}/g, recipient.email);
-  }
-
-  /**
-   * Sleep helper for rate limiting
-   */
-  private sleep(ms: number): Promise<void> {
-    return new Promise(resolve => setTimeout(resolve, ms));
-  }
-
-  /**
-   * Delete campaign
-   */
-  async deleteCampaign(id: string, tenantId: string): Promise<boolean> {
-    const campaign = await this.getCampaignById(id, tenantId);
-    if (!campaign) {
-      return false;
-    }
-
-    if (campaign.status === CampaignStatus.SENDING) {
-      throw new BadRequestException('Cannot delete campaign that is currently sending');
-    }
-
-    await this.campaignRepository.delete(id);
-    this.logger.log(`Deleted campaign ${id}`);
-    return true;
+  private async move(id: string, from: CampaignStatus[], changes: object, what: string) {
+    const { affected } = await this.campaigns.update({ id, status: In(from) }, changes);
+    if (!affected) throw new BadRequestException(`This campaign can no longer be ${what}`);
   }
 }

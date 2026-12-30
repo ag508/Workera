@@ -1,29 +1,35 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThan } from 'typeorm';
 import { Otp, OtpPurpose } from '../database/entities/otp.entity';
 import { WorkeraEmailService } from './workera-email.service';
 
 @Injectable()
-export class OTPService {
+export class OTPService implements OnModuleDestroy {
   private readonly logger = new Logger(OTPService.name);
   private readonly OTP_LENGTH = 6;
   private readonly OTP_EXPIRY_MINUTES = 10;
   private readonly MAX_ATTEMPTS = 3;
+  private readonly cleanupTimer: NodeJS.Timeout;
 
   constructor(
     private emailService: WorkeraEmailService,
     @InjectRepository(Otp) private otpRepo: Repository<Otp>,
   ) {
-    setInterval(() => this.cleanupExpiredOTPs(), 5 * 60 * 1000);
+    this.cleanupTimer = setInterval(() => this.cleanupExpiredOTPs(), 5 * 60 * 1000);
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.cleanupTimer);
+  }
+
+  private hash(email: string, code: string): string {
+    return createHash('sha256').update(`${email}:${code}`).digest('hex');
   }
 
   private generateCode(): string {
-    let code = '';
-    for (let i = 0; i < this.OTP_LENGTH; i++) {
-      code += Math.floor(Math.random() * 10).toString();
-    }
-    return code;
+    return randomInt(0, 10 ** this.OTP_LENGTH).toString().padStart(this.OTP_LENGTH, '0');
   }
 
   async sendOTP(
@@ -40,14 +46,16 @@ export class OTPService {
       this.otpRepo.create({
         email: normEmail,
         purpose,
-        code,
+        code: this.hash(normEmail, code),
         expiresAt,
         attempts: 0,
         verified: false,
       }),
     );
 
-    this.logger.log(`OTP generated for ${email} (${purpose}): ${code}`);
+    if (!['production', 'test'].includes(process.env.NODE_ENV)) {
+      this.logger.log(`[dev] Code for ${email} (${purpose}): ${code}`);
+    }
     const result = await this.emailService.sendOTP(
       email,
       userName,
@@ -65,6 +73,22 @@ export class OTPService {
       );
     }
     return { success: true, expiresIn: this.OTP_EXPIRY_MINUTES * 60 };
+  }
+
+  /** A long code for a link in an invitation, which has to work for days. */
+  async createInvitation(email: string, days: number): Promise<string> {
+    const code = randomBytes(32).toString('hex');
+    const address = email.toLowerCase();
+    await this.otpRepo.delete({ email: address, purpose: 'invitation' });
+    await this.otpRepo.save(
+      this.otpRepo.create({
+        email: address,
+        purpose: 'invitation',
+        code: this.hash(address, code),
+        expiresAt: new Date(Date.now() + days * 86400000),
+      }),
+    );
+    return code;
   }
 
   async verifyOTP(
@@ -91,7 +115,7 @@ export class OTPService {
       await this.otpRepo.delete({ id: entry.id });
       return { valid: false, error: 'Too many attempts. Please request a new code.' };
     }
-    if (entry.code !== code) {
+    if (!timingSafeEqual(Buffer.from(entry.code), Buffer.from(this.hash(normEmail, code)))) {
       entry.attempts += 1;
       await this.otpRepo.save(entry);
       return {
@@ -99,33 +123,9 @@ export class OTPService {
         error: `Invalid code. ${this.MAX_ATTEMPTS - entry.attempts} attempts remaining.`,
       };
     }
-    entry.verified = true;
-    await this.otpRepo.save(entry);
-    setTimeout(() => {
-      this.otpRepo.delete({ id: entry.id }).catch(() => undefined);
-    }, 5000);
-    return { valid: true };
-  }
-
-  async hasPendingOTP(email: string, purpose: OtpPurpose = 'login'): Promise<boolean> {
-    const entry = await this.otpRepo.findOne({
-      where: { email: email.toLowerCase(), purpose, verified: false },
-      order: { createdAt: 'DESC' },
-    });
-    return !!entry && new Date() < entry.expiresAt;
-  }
-
-  async getOTPTimeRemaining(email: string, purpose: OtpPurpose = 'login'): Promise<number> {
-    const entry = await this.otpRepo.findOne({
-      where: { email: email.toLowerCase(), purpose },
-      order: { createdAt: 'DESC' },
-    });
-    if (!entry || new Date() > entry.expiresAt) return 0;
-    return Math.floor((entry.expiresAt.getTime() - Date.now()) / 1000);
-  }
-
-  async invalidateOTP(email: string, purpose: OtpPurpose = 'login'): Promise<void> {
-    await this.otpRepo.delete({ email: email.toLowerCase(), purpose });
+    // Deleting is atomic, so two simultaneous requests cannot both use the code.
+    const { affected } = await this.otpRepo.delete({ id: entry.id });
+    return affected ? { valid: true } : { valid: false, error: 'Code has already been used.' };
   }
 
   private async cleanupExpiredOTPs(): Promise<void> {

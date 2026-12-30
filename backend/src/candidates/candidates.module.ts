@@ -1,23 +1,16 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { Candidate, Resume, Application } from '../database/entities';
+import { ActivityFeedModule } from '../activity-feed/activity-feed.module';
+import { ApplicationsModule } from '../applications/applications.module';
+import { Candidate } from '../database/entities';
+import { GDPRModule } from '../gdpr/gdpr.module';
 import { CandidatesController } from './candidates.controller';
 import { CandidatesService } from './candidates.service';
-import { ResumeParserService } from './resume-parser.service';
-import { AIResumeParserService } from './ai-resume-parser.service';
-import { AiModule } from '../ai/ai.module';
-import { NotificationsModule } from '../notifications/notifications.module';
-import { RealtimeModule } from '../realtime/realtime.module';
 
 @Module({
-  imports: [
-    TypeOrmModule.forFeature([Candidate, Resume, Application]),
-    AiModule,
-    NotificationsModule,
-    RealtimeModule,
-  ],
+  imports: [TypeOrmModule.forFeature([Candidate]), ActivityFeedModule, ApplicationsModule, GDPRModule],
   controllers: [CandidatesController],
-  providers: [CandidatesService, ResumeParserService, AIResumeParserService],
-  exports: [CandidatesService, ResumeParserService, AIResumeParserService],
+  providers: [CandidatesService],
+  exports: [CandidatesService],
 })
 export class CandidatesModule {}

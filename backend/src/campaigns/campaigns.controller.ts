@@ -1,221 +1,113 @@
-import { Controller, Get, Post, Put, Delete, Body, Param, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  ValidationPipe,
+} from '@nestjs/common';
+import { AuthUser, CurrentUser } from '../auth/decorators/current-user.decorator';
+import { Public } from '../auth/decorators/public.decorator';
+import {
+  CreateCampaignDto,
+  RecipientCriteriaDto,
+  ScheduleCampaignDto,
+  UnsubscribeDto,
+} from './campaigns.dto';
 import { CampaignsService } from './campaigns.service';
-import { CampaignType } from '../database/entities';
 
-export class CreateCampaignDto {
-  name: string;
-  description?: string;
-  type: CampaignType;
-  subject: string;
-  htmlContent: string;
-  textContent: string;
-  recipientCriteria?: {
-    skills?: string[];
-    location?: string;
-    applicationStatus?: string[];
-    jobIds?: string[];
-    candidateIds?: string[];
-  };
-  scheduledAt?: string;
-  tenantId: string;
-  createdBy?: string;
-}
-
-export class UpdateCampaignDto {
-  name?: string;
-  description?: string;
-  subject?: string;
-  htmlContent?: string;
-  textContent?: string;
-  recipientCriteria?: any;
-  tenantId: string;
-}
-
-export class ScheduleCampaignDto {
-  scheduledAt: string;
-  tenantId: string;
-}
+const changes = new ValidationPipe({
+  whitelist: true,
+  transform: true,
+  expectedType: CreateCampaignDto,
+  skipUndefinedProperties: true,
+});
+const ok = <T>(data: T) => ({ success: true, data });
 
 @Controller('campaigns')
 export class CampaignsController {
-  constructor(private readonly campaignsService: CampaignsService) { }
-
-  @Post()
-  async createCampaign(@Body() dto: CreateCampaignDto) {
-    const campaign = await this.campaignsService.createCampaign({
-      ...dto,
-      scheduledAt: dto.scheduledAt ? new Date(dto.scheduledAt) : undefined,
-      tenantId: dto.tenantId || '11111111-1111-1111-1111-111111111111',
-    });
-
-    return {
-      success: true,
-      data: campaign,
-    };
-  }
+  constructor(private readonly campaigns: CampaignsService) {}
 
   @Get()
-  async getAllCampaigns(@Query('tenantId') tenantId: string) {
-    const campaigns = await this.campaignsService.getAllCampaigns(
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-
-    return {
-      success: true,
-      data: campaigns,
-    };
+  async list(@CurrentUser() user: AuthUser) {
+    return ok(await this.campaigns.list(user.tenantId));
   }
 
-  @Get('stats')
-  async getCampaignStats(@Query('tenantId') tenantId: string) {
-    const stats = await this.campaignsService.getCampaignStats(
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
+  @Post()
+  async create(@CurrentUser() user: AuthUser, @Body() dto: CreateCampaignDto) {
+    return ok(await this.campaigns.create(user, dto));
+  }
 
-    return {
-      success: true,
-      data: stats,
-    };
+  /** How many people a set of conditions reaches, before anything is sent. */
+  @Post('audience')
+  async audience(@CurrentUser() user: AuthUser, @Body() criteria: RecipientCriteriaDto) {
+    return ok(await this.campaigns.audience(user.tenantId, criteria));
+  }
+
+  @Public()
+  @Post('unsubscribe')
+  @HttpCode(200)
+  async unsubscribe(@Body() dto: UnsubscribeDto) {
+    await this.campaigns.unsubscribe(dto.token);
+    return { success: true };
   }
 
   @Get(':id')
-  async getCampaign(
-    @Param('id') id: string,
-    @Query('tenantId') tenantId: string
-  ) {
-    const campaign = await this.campaignsService.getCampaignById(
-      id,
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-
-    return {
-      success: !!campaign,
-      data: campaign,
-    };
+  async get(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.campaigns.get(id, user.tenantId));
   }
 
   @Get(':id/recipients')
-  async getCampaignRecipients(
-    @Param('id') id: string,
-    @Query('tenantId') tenantId: string
-  ) {
-    const campaign = await this.campaignsService.getCampaignById(
-      id,
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-
-    if (!campaign) {
-      return {
-        success: false,
-        error: 'Campaign not found',
-      };
-    }
-
-    const recipients = await this.campaignsService.getRecipients(campaign);
-
-    return {
-      success: true,
-      data: {
-        total: recipients.length,
-        recipients,
-      },
-    };
+  async recipients(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.campaigns.recipientList(id, user.tenantId));
   }
 
   @Put(':id')
-  async updateCampaign(
-    @Param('id') id: string,
-    @Body() dto: UpdateCampaignDto
+  async update(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(changes) dto: any,
   ) {
-    const campaign = await this.campaignsService.updateCampaign(
-      id,
-      dto.tenantId || '11111111-1111-1111-1111-111111111111',
-      dto
-    );
-
-    return {
-      success: !!campaign,
-      data: campaign,
-    };
+    return ok(await this.campaigns.update(id, user.tenantId, dto));
   }
 
   @Post(':id/schedule')
-  async scheduleCampaign(
-    @Param('id') id: string,
-    @Body() dto: ScheduleCampaignDto
+  async schedule(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ScheduleCampaignDto,
   ) {
-    const campaign = await this.campaignsService.scheduleCampaign(
-      id,
-      dto.tenantId || '11111111-1111-1111-1111-111111111111',
-      new Date(dto.scheduledAt)
-    );
-
-    return {
-      success: !!campaign,
-      data: campaign,
-    };
+    return ok(await this.campaigns.schedule(id, user.tenantId, dto.scheduledAt));
   }
 
+  /** Starts sending and returns; follow `status` and the counts for progress. */
   @Post(':id/send')
-  async sendCampaign(
-    @Param('id') id: string,
-    @Query('tenantId') tenantId: string
-  ) {
-    const result = await this.campaignsService.sendCampaign(
-      id,
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-
-    return {
-      success: true,
-      data: result,
-    };
+  async send(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.campaigns.send(id, user.tenantId));
   }
 
   @Post(':id/pause')
-  async pauseCampaign(
-    @Param('id') id: string,
-    @Query('tenantId') tenantId: string
-  ) {
-    const campaign = await this.campaignsService.pauseCampaign(
-      id,
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
+  async pause(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.campaigns.pause(id, user.tenantId));
+  }
 
-    return {
-      success: !!campaign,
-      data: campaign,
-    };
+  @Post(':id/resume')
+  async resume(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.campaigns.resume(id, user.tenantId));
   }
 
   @Post(':id/cancel')
-  async cancelCampaign(
-    @Param('id') id: string,
-    @Query('tenantId') tenantId: string
-  ) {
-    const campaign = await this.campaignsService.cancelCampaign(
-      id,
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-
-    return {
-      success: !!campaign,
-      data: campaign,
-    };
+  async cancel(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return ok(await this.campaigns.cancel(id, user.tenantId));
   }
 
   @Delete(':id')
-  async deleteCampaign(
-    @Param('id') id: string,
-    @Query('tenantId') tenantId: string
-  ) {
-    const deleted = await this.campaignsService.deleteCampaign(
-      id,
-      tenantId || 'default-tenant'
-    );
-
-    return {
-      success: deleted,
-    };
+  async delete(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    await this.campaigns.delete(id, user.tenantId);
+    return { success: true };
   }
 }

@@ -15,21 +15,31 @@
     "build:frontend": "npm run build --workspace=frontend",
     "build:backend": "npm run build --workspace=backend",
     "lint": "npm run lint --workspaces",
-    "test": "npm run test --workspaces"
+    "test": "npm run test --workspaces",
+    "setup:db": "npm run setup:db --workspace=backend",
+    "check:ai": "npm run check:ai --workspace=backend",
+    "preview:emails": "npm run preview:emails --workspace=backend --"
   },
   "engines": {
-    "node": ">=18.0.0",
+    "node": ">=20.9.0",
     "npm": ">=9.0.0"
   },
-  "dependencies": {
-    "@nestjs/jwt": "^11.0.1",
-    "@nestjs/passport": "^11.0.5",
-    "bcrypt": "^6.0.0",
-    "passport": "^0.7.0",
-    "passport-jwt": "^4.0.1"
-  },
-  "devDependencies": {
-    "@types/bcrypt": "^6.0.0",
-    "@types/passport-jwt": "^4.0.1"
+  "overrides": {
+    "typeorm": {
+      "glob": "^15.0.20"
+    },
+    "@jest/reporters": {
+      "glob": "^15.0.20"
+    },
+    "jest-config": {
+      "glob": "^15.0.20"
+    },
+    "jest-runtime": {
+      "glob": "^15.0.20"
+    },
+    "ws": "^8.23.0",
+    "test-exclude": {
+      "glob": "^7.2.3"
+    }
   }
 }

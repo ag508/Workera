@@ -1,117 +1,144 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Job, JobStatus } from '../database/entities';
-import { NotificationsService } from '../notifications/notifications.service';
+import { ActivityFeedService } from '../activity-feed/activity-feed.service';
+import { ActivityType, ApplicationForm, Job, JobStatus } from '../database/entities';
+import { JobBoardsService } from '../job-boards/job-boards.service';
+import { HeadcountService } from '../requisitions/headcount.service';
+import { RecruitmentFormsService } from '../integrations/recruitment-forms.service';
+
+export type JobWithCount = Job & { applicantCount: number };
 
 @Injectable()
 export class JobsService {
   constructor(
     @InjectRepository(Job)
     private jobRepository: Repository<Job>,
-    private notificationsService: NotificationsService,
-  ) { }
+    private forms: RecruitmentFormsService,
+    private activity: ActivityFeedService,
+    private headcount: HeadcountService,
+    private boards: JobBoardsService,
+  ) {}
 
-  async createJob(
-    title: string,
-    description: string,
-    tenantId: string,
-    company?: string,
-    requirements?: string[]
-  ): Promise<Job> {
-    const job = this.jobRepository.create({
-      title,
-      description,
-      company,
-      tenantId,
-      requirements: requirements || [],
-      status: JobStatus.DRAFT,
-      channels: [],
-    });
-
-    return await this.jobRepository.save(job);
+  createJob(tenantId: string, fields: Partial<Job>): Promise<Job> {
+    return this.jobRepository.save(
+      this.jobRepository.create({
+        ...fields,
+        description: fields.description || '',
+        requirements: fields.requirements || [],
+        skills: fields.skills || [],
+        channels: [],
+        status: JobStatus.DRAFT,
+        tenantId,
+      }),
+    );
   }
 
-  async getAllJobs(tenantId: string): Promise<Job[]> {
-    return await this.jobRepository.find({
-      where: { tenantId },
-      order: { createdAt: 'DESC' },
-    });
+  getAllJobs(tenantId: string): Promise<JobWithCount[]> {
+    return this.jobRepository
+      .createQueryBuilder('job')
+      .where('job.tenantId = :tenantId', { tenantId })
+      .loadRelationCountAndMap('job.applicantCount', 'job.applications')
+      .orderBy('job.createdAt', 'DESC')
+      .getMany() as Promise<JobWithCount[]>;
   }
 
-  async getJobById(id: string, tenantId: string): Promise<Job | null> {
-    return await this.jobRepository.findOne({
-      where: { id, tenantId },
-    });
+  getJobById(id: string, tenantId: string): Promise<Job | null> {
+    return this.jobRepository.findOne({ where: { id, tenantId } });
   }
 
-  async updateJob(id: string, tenantId: string, updates: Partial<Job>): Promise<Job | null> {
+  async requireJob(id: string, tenantId: string): Promise<Job> {
     const job = await this.getJobById(id, tenantId);
-    if (!job) {
-      return null;
-    }
-
-    Object.assign(job, updates);
-    return await this.jobRepository.save(job);
+    if (!job) throw new NotFoundException('Job not found');
+    return job;
   }
 
+  async updateJob(id: string, tenantId: string, updates: Partial<Job>): Promise<Job> {
+    const job = await this.requireJob(id, tenantId);
+    for (const [key, value] of Object.entries(updates)) {
+      if (value !== undefined) (job as any)[key] = value;
+    }
+    const saved = await this.jobRepository.save(job);
+    this.boards.jobChanged(id);
+    return saved;
+  }
+
+  /** `channels` are the job boards it goes to; without them, the ones the company uses by default. */
   async postJob(
     id: string,
     tenantId: string,
-    channels: string[],
-    recruiterEmail?: string
-  ): Promise<Job | null> {
-    const job = await this.getJobById(id, tenantId);
-    if (!job) {
-      return null;
-    }
-
+    channels?: string[],
+    userId?: string,
+  ): Promise<Job> {
+    const job = await this.requireJob(id, tenantId);
     job.status = JobStatus.POSTED;
-    job.channels = channels;
-    const savedJob = await this.jobRepository.save(job);
-
-    // Send notification to recruiter if email provided
-    if (recruiterEmail) {
-      await this.notificationsService.sendJobPostedConfirmation({
-        to: recruiterEmail,
-        candidateName: 'Recruiter', // In production, use actual user name from auth context
-        jobTitle: job.title,
-        companyName: job.company || 'your company',
-        additionalInfo: { channels },
-      });
-    }
-
-    return savedJob;
-  }
-
-  async deleteJob(id: string, tenantId: string): Promise<boolean> {
-    const job = await this.getJobById(id, tenantId);
-    if (!job) {
-      return false;
-    }
-
-    await this.jobRepository.remove(job);
-    return true;
-  }
-
-  async duplicateJob(id: string, tenantId: string): Promise<Job | null> {
-    const job = await this.getJobById(id, tenantId);
-    if (!job) {
-      return null;
-    }
-
-    const duplicate = this.jobRepository.create({
-      title: `${job.title} (Copy)`,
-      description: job.description,
-      company: job.company,
-      location: job.location,
-      salary: job.salary,
-      tenantId: job.tenantId,
-      requirements: job.requirements || [],
-      status: JobStatus.DRAFT,
-      channels: [],
+    job.channels = channels ?? (await this.boards.automatic(tenantId));
+    job.postedAt = job.postedAt || new Date();
+    job.closedAt = null;
+    await this.jobRepository.manager.transaction(async (manager) => {
+      await this.headcount.jobPublished(manager, job, userId);
+      await manager.save(job);
     });
+    // A published job must always have somewhere to apply.
+    await this.forms.ensureFormForJob(job);
+    await this.log(ActivityType.JOB_POSTED, job, 'was published');
+    this.boards.jobChanged(id);
+    return this.requireJob(id, tenantId);
+  }
 
-    return await this.jobRepository.save(duplicate);
+  async closeJob(id: string, tenantId: string): Promise<Job> {
+    const job = await this.requireJob(id, tenantId);
+    job.status = JobStatus.CLOSED;
+    job.closedAt = new Date();
+    const saved = await this.jobRepository.save(job);
+    await this.log(ActivityType.JOB_CLOSED, job, 'was closed');
+    this.boards.jobChanged(id);
+    return saved;
+  }
+
+  private async log(activityType: ActivityType, job: Job, what: string) {
+    await this.activity.logActivity({
+      tenantId: job.tenantId,
+      activityType,
+      entityType: 'job',
+      entityId: job.id,
+      entityName: job.title,
+      description: `${job.title} ${what}`,
+    });
+  }
+
+  /** A job with applicants is hiring history, so it can be closed but not deleted. */
+  async deleteJob(id: string, tenantId: string): Promise<void> {
+    const job = await this.requireJob(id, tenantId);
+    const applicants = await this.jobRepository
+      .createQueryBuilder('job')
+      .innerJoin('job.applications', 'application')
+      .where('job.id = :id', { id })
+      .getCount();
+    if (applicants > 0) {
+      throw new ConflictException('This job has applicants. Close it instead of deleting it.');
+    }
+    // Afterwards nothing here would remember where it was posted.
+    await this.boards.sync(id, true);
+    await this.jobRepository.manager.transaction(async (manager) => {
+      await manager.update(ApplicationForm, { jobId: id }, { jobId: null, isActive: false });
+      await manager.remove(job);
+    });
+  }
+
+  async duplicateJob(id: string, tenantId: string): Promise<Job> {
+    const {
+      id: _id,
+      slug: _slug,
+      createdAt: _createdAt,
+      updatedAt: _updatedAt,
+      postedAt: _postedAt,
+      closedAt: _closedAt,
+      requisitionId: _requisitionId,
+      applicationFormId: _applicationFormId,
+      viewCount: _viewCount,
+      ...fields
+    } = await this.requireJob(id, tenantId);
+    return this.createJob(tenantId, { ...fields, title: `${fields.title} (Copy)` });
   }
 }

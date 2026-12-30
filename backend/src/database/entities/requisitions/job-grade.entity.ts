@@ -1,3 +1,4 @@
+import { numeric } from '../../numeric.transformer';
 import {
   Entity,
   PrimaryGeneratedColumn,
@@ -29,13 +30,13 @@ export class JobGrade {
   @Column({ type: 'int' })
   level: number;  // Numeric level for comparison (1, 2, 3, etc.)
 
-  @Column({ name: 'salary_min', type: 'decimal', precision: 15, scale: 2 })
+  @Column({ name: 'salary_min', type: 'decimal', precision: 15, scale: 2, transformer: numeric })
   salaryMin: number;
 
-  @Column({ name: 'salary_max', type: 'decimal', precision: 15, scale: 2 })
+  @Column({ name: 'salary_max', type: 'decimal', precision: 15, scale: 2, transformer: numeric })
   salaryMax: number;
 
-  @Column({ name: 'salary_mid', type: 'decimal', precision: 15, scale: 2 })
+  @Column({ name: 'salary_mid', type: 'decimal', precision: 15, scale: 2, transformer: numeric })
   salaryMid: number;
 
   @Column({ length: 3, default: 'USD' })
@@ -47,7 +48,7 @@ export class JobGrade {
   @Column({ name: 'equity_max', type: 'int', nullable: true })
   equityMax: number;  // Maximum equity shares
 
-  @Column({ name: 'bonus_target_pct', type: 'decimal', precision: 5, scale: 2, nullable: true })
+  @Column({ name: 'bonus_target_pct', type: 'decimal', precision: 5, scale: 2, transformer: numeric, nullable: true })
   bonusTargetPct: number;  // Target bonus as percentage of salary
 
   @Column({ name: 'requires_executive_approval', default: false })

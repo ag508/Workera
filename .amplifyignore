@@ -1,0 +1,10 @@
+# Not needed to build the website. npm still wants to see the backend's package.json.
+backend/*
+!backend/package.json
+docs/
+deploy/
+.github/
+frontend/tests/
+.env
+.env.*
+!.env.example

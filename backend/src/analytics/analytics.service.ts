@@ -1,428 +1,255 @@
 import { Injectable } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, In, MoreThan } from 'typeorm';
 import {
-  Job,
-  Candidate,
   Application,
-  Interview,
   ApplicationStatus,
+  Candidate,
+  Interview,
   InterviewStatus,
+  Job,
+  JobRequisition,
   JobStatus,
+  PIPELINE,
+  RequisitionStatus,
 } from '../database/entities';
 
-export interface DashboardMetrics {
-  totalJobs: number;
-  activeJobs: number;
-  totalCandidates: number;
-  totalApplications: number;
-  upcomingInterviews: number;
-}
+const DAY = 86400000;
+const HIRED = PIPELINE.indexOf(ApplicationStatus.HIRED);
+const AGE_BUCKETS = [
+  { range: '0-14 days', upTo: 14 },
+  { range: '15-30 days', upTo: 30 },
+  { range: '31-60 days', upTo: 60 },
+  { range: 'Over 60 days', upTo: Infinity },
+];
 
-export interface ApplicationStatusDistribution {
-  status: string;
-  count: number;
-  percentage: number;
-}
+const percent = (part: number, whole: number) =>
+  whole ? Math.round((part / whole) * 1000) / 10 : null;
+const reached = (a: Application) => Math.max(a.stageReached, PIPELINE.indexOf(a.status));
+const day = (date: Date) => date.toISOString().slice(0, 10);
 
-export interface HiringFunnelMetrics {
-  applied: number;
-  screening: number;
-  shortlisted: number;
-  interview: number;
-  offer: number;
-  hired: number;
-  rejected: number;
-}
-
-export interface TopSkill {
-  skill: string;
-  count: number;
-}
-
-export interface InterviewMetrics {
-  total: number;
-  scheduled: number;
-  completed: number;
-  cancelled: number;
-  averageRating?: number;
-}
-
-export interface JobPerformance {
-  jobId: string;
-  jobTitle: string;
-  applicationsCount: number;
-  shortlistedCount: number;
-  interviewsCount: number;
-  offersCount: number;
-  hiredCount: number;
-}
-
+/**
+ * Figures come from recorded events only. Where there is nothing to measure the
+ * answer is null, so the interface can say "no data" instead of "0%".
+ */
 @Injectable()
 export class AnalyticsService {
-  constructor(
-    @InjectRepository(Job)
-    private jobRepository: Repository<Job>,
-    @InjectRepository(Candidate)
-    private candidateRepository: Repository<Candidate>,
-    @InjectRepository(Application)
-    private applicationRepository: Repository<Application>,
-    @InjectRepository(Interview)
-    private interviewRepository: Repository<Interview>,
-  ) {}
+  constructor(private readonly dataSource: DataSource) {}
 
-  async getDashboardMetrics(tenantId: string): Promise<DashboardMetrics> {
-    const [totalJobs, activeJobs, totalCandidates, totalApplications] = await Promise.all([
-      this.jobRepository.count({ where: { tenantId } }),
-      this.jobRepository.count({ where: { tenantId, status: JobStatus.POSTED } }),
-      this.candidateRepository.count({ where: { tenantId } }),
-      this.applicationRepository
-        .createQueryBuilder('application')
-        .leftJoin('application.job', 'job')
-        .where('job.tenantId = :tenantId', { tenantId })
-        .getCount(),
+  async dashboard(tenantId: string) {
+    const { manager } = this.dataSource;
+    const weekAgo = MoreThan(new Date(Date.now() - 7 * DAY));
+    const job = { tenantId };
+    const [
+      totalJobs,
+      activeJobs,
+      totalCandidates,
+      newCandidates,
+      totalApplications,
+      newApplications,
+      upcomingInterviews,
+      openOffers,
+    ] = await Promise.all([
+      manager.countBy(Job, { tenantId }),
+      manager.countBy(Job, { tenantId, status: JobStatus.POSTED }),
+      manager.countBy(Candidate, { tenantId }),
+      manager.countBy(Candidate, { tenantId, createdAt: weekAgo }),
+      manager.countBy(Application, { job }),
+      manager.countBy(Application, { job, createdAt: weekAgo }),
+      manager.countBy(Interview, {
+        application: { job },
+        scheduledAt: MoreThan(new Date()),
+        status: In([InterviewStatus.SCHEDULED, InterviewStatus.CONFIRMED, InterviewStatus.RESCHEDULED]),
+      }),
+      manager.countBy(Application, { job, status: ApplicationStatus.OFFER }),
     ]);
-
-    const now = new Date();
-    const interviews = await this.interviewRepository
-      .createQueryBuilder('interview')
-      .leftJoin('interview.application', 'application')
-      .leftJoin('application.job', 'job')
+    const rows = await manager
+      .createQueryBuilder(Application, 'a')
+      .innerJoin('a.job', 'job')
+      .select('a.status', 'status')
+      .addSelect('COUNT(*)::int', 'count')
       .where('job.tenantId = :tenantId', { tenantId })
-      .andWhere('interview.scheduledAt > :now', { now })
-      .andWhere('interview.status IN (:...statuses)', {
-        statuses: [InterviewStatus.SCHEDULED, InterviewStatus.CONFIRMED],
-      })
-      .getCount();
-
+      .groupBy('a.status')
+      .getRawMany<{ status: string; count: number }>();
+    const stages = Object.values(ApplicationStatus).map((status) => ({
+      status,
+      count: rows.find((r) => r.status === status)?.count || 0,
+    }));
     return {
       totalJobs,
       activeJobs,
       totalCandidates,
+      newCandidates,
       totalApplications,
-      upcomingInterviews: interviews,
+      newApplications,
+      upcomingInterviews,
+      openOffers,
+      stages,
     };
   }
 
-  async getApplicationStatusDistribution(tenantId: string): Promise<ApplicationStatusDistribution[]> {
-    const applications = await this.applicationRepository
-      .createQueryBuilder('application')
-      .select('application.status', 'status')
-      .addSelect('COUNT(*)', 'count')
-      .leftJoin('application.job', 'job')
-      .where('job.tenantId = :tenantId', { tenantId })
-      .groupBy('application.status')
-      .getRawMany();
+  /** Follows the applications received in the period, wherever they are today. */
+  async report(tenantId: string, days: number, jobId?: string) {
+    const today = new Date(`${day(new Date())}T00:00:00Z`).getTime();
+    const from = new Date(today - (days - 1) * DAY);
+    const applications = await this.dataSource.manager.find(Application, {
+      where: { job: { tenantId, ...(jobId && { id: jobId }) }, createdAt: MoreThan(new Date(from.getTime() - 1)) },
+      relations: { job: true },
+      select: {
+        id: true,
+        status: true,
+        stageReached: true,
+        hiredAt: true,
+        source: true,
+        offer: true as any,
+        createdAt: true,
+        job: { id: true, title: true, status: true },
+      },
+    });
+    const [interviews, topSkills, requisitionAging] = await Promise.all([
+      this.interviews(tenantId, from, jobId),
+      this.topSkills(tenantId, jobId),
+      this.requisitionAging(tenantId),
+    ]);
+    return {
+      from: day(from),
+      days,
+      funnel: this.funnel(applications),
+      closed: {
+        rejected: applications.filter((a) => a.status === ApplicationStatus.REJECTED).length,
+        withdrawn: applications.filter((a) => a.status === ApplicationStatus.WITHDRAWN).length,
+      },
+      trend: this.trend(applications, from, days),
+      sources: this.group(applications, (a) => a.source).map(([source, list]) => ({
+        source,
+        ...this.outcome(list),
+        share: percent(list.length, applications.length),
+      })),
+      jobs: this.group(applications, (a) => a.job.id).map(([id, list]) => ({
+        jobId: id,
+        title: list[0].job.title,
+        status: list[0].job.status,
+        ...this.outcome(list),
+      })),
+      timeToHire: this.timeToHire(applications),
+      offers: this.offers(applications),
+      interviews,
+      topSkills,
+      requisitionAging,
+    };
+  }
 
-    const total = applications.reduce((sum, app) => sum + parseInt(app.count), 0);
-
-    return applications.map(app => ({
-      status: app.status,
-      count: parseInt(app.count),
-      percentage: total > 0 ? (parseInt(app.count) / total) * 100 : 0,
+  private funnel(applications: Application[]) {
+    const counts = PIPELINE.map((_, i) => applications.filter((a) => reached(a) >= i).length);
+    return PIPELINE.map((stage, i) => ({
+      stage,
+      count: counts[i],
+      /** Share of the previous stage that got this far. */
+      conversion: i ? percent(counts[i], counts[i - 1]) : null,
     }));
   }
 
-  async getHiringFunnelMetrics(tenantId: string, jobId?: string): Promise<HiringFunnelMetrics> {
-    const queryBuilder = this.applicationRepository
-      .createQueryBuilder('application')
-      .leftJoin('application.job', 'job')
-      .where('job.tenantId = :tenantId', { tenantId });
-
-    if (jobId) {
-      queryBuilder.andWhere('application.jobId = :jobId', { jobId });
+  private trend(applications: Application[], from: Date, days: number) {
+    const counts = new Map<string, number>();
+    for (const { createdAt } of applications) {
+      counts.set(day(createdAt), (counts.get(day(createdAt)) || 0) + 1);
     }
+    return Array.from({ length: days }, (_, i) => {
+      const date = day(new Date(from.getTime() + i * DAY));
+      return { date, count: counts.get(date) || 0 };
+    });
+  }
 
-    const applications = await queryBuilder.getMany();
+  private group(applications: Application[], key: (a: Application) => string) {
+    const groups = new Map<string, Application[]>();
+    for (const a of applications) groups.set(key(a), [...(groups.get(key(a)) || []), a]);
+    return [...groups].sort(([, a], [, b]) => b.length - a.length);
+  }
 
-    const funnel: HiringFunnelMetrics = {
-      applied: 0,
-      screening: 0,
-      shortlisted: 0,
-      interview: 0,
-      offer: 0,
-      hired: 0,
-      rejected: 0,
+  private outcome(applications: Application[]) {
+    const past = (stage: ApplicationStatus) =>
+      applications.filter((a) => reached(a) >= PIPELINE.indexOf(stage)).length;
+    return {
+      applications: applications.length,
+      interviewed: past(ApplicationStatus.INTERVIEW),
+      offered: past(ApplicationStatus.OFFER),
+      hired: past(ApplicationStatus.HIRED),
     };
-
-    applications.forEach(app => {
-      const status = app.status.toLowerCase();
-      if (status in funnel) {
-        funnel[status as keyof HiringFunnelMetrics]++;
-      }
-    });
-
-    return funnel;
   }
 
-  async getTopSkills(tenantId: string, limit: number = 10): Promise<TopSkill[]> {
-    const candidates = await this.candidateRepository.find({
-      where: { tenantId },
-      select: ['skills'],
-    });
-
-    const skillCounts: Record<string, number> = {};
-
-    candidates.forEach(candidate => {
-      if (candidate.skills && Array.isArray(candidate.skills)) {
-        candidate.skills.forEach(skill => {
-          skillCounts[skill] = (skillCounts[skill] || 0) + 1;
-        });
-      }
-    });
-
-    return Object.entries(skillCounts)
-      .map(([skill, count]) => ({ skill, count }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, limit);
+  private timeToHire(applications: Application[]) {
+    const days = applications
+      .filter((a) => a.hiredAt && reached(a) === HIRED)
+      .map((a) => Math.max(0, Math.floor((a.hiredAt.getTime() - a.createdAt.getTime()) / DAY)))
+      .sort((a, b) => a - b);
+    const { length } = days;
+    if (!length) return { hires: 0, averageDays: null, medianDays: null };
+    const middle = Math.floor(length / 2);
+    return {
+      hires: length,
+      averageDays: Math.round(days.reduce((a, b) => a + b, 0) / length),
+      medianDays: length % 2 ? days[middle] : (days[middle - 1] + days[middle]) / 2,
+    };
   }
 
-  async getInterviewMetrics(tenantId: string): Promise<InterviewMetrics> {
-    const interviews = await this.interviewRepository
-      .createQueryBuilder('interview')
-      .leftJoin('interview.application', 'application')
-      .leftJoin('application.job', 'job')
-      .where('job.tenantId = :tenantId', { tenantId })
-      .getMany();
+  private offers(applications: Application[]) {
+    const offers = applications.map((a) => a.offer).filter(Boolean);
+    const accepted = offers.filter((o) => o.response === 'accepted').length;
+    const declined = offers.filter((o) => o.response === 'declined').length;
+    return {
+      sent: offers.length,
+      accepted,
+      declined,
+      waiting: offers.length - accepted - declined,
+      acceptanceRate: percent(accepted, accepted + declined),
+    };
+  }
 
-    const metrics: InterviewMetrics = {
+  private async interviews(tenantId: string, from: Date, jobId?: string) {
+    const interviews = await this.dataSource.manager.find(Interview, {
+      where: {
+        application: { job: { tenantId, ...(jobId && { id: jobId }) } },
+        scheduledAt: MoreThan(from),
+      },
+      loadEagerRelations: false,
+    });
+    const count = (...statuses: InterviewStatus[]) =>
+      interviews.filter((i) => statuses.includes(i.status)).length;
+    const ratings = interviews.map((i) => i.feedback?.rating).filter(Boolean);
+    return {
       total: interviews.length,
-      scheduled: 0,
-      completed: 0,
-      cancelled: 0,
+      planned: count(InterviewStatus.SCHEDULED, InterviewStatus.CONFIRMED, InterviewStatus.RESCHEDULED),
+      completed: count(InterviewStatus.COMPLETED),
+      cancelled: count(InterviewStatus.CANCELLED),
+      averageRating: ratings.length
+        ? Math.round((ratings.reduce((a, b) => a + b, 0) / ratings.length) * 10) / 10
+        : null,
     };
-
-    let totalRatings = 0;
-    let ratingCount = 0;
-
-    interviews.forEach(interview => {
-      if (interview.status === InterviewStatus.SCHEDULED || interview.status === InterviewStatus.CONFIRMED) {
-        metrics.scheduled++;
-      } else if (interview.status === InterviewStatus.COMPLETED) {
-        metrics.completed++;
-        if (interview.feedback?.rating) {
-          totalRatings += interview.feedback.rating;
-          ratingCount++;
-        }
-      } else if (interview.status === InterviewStatus.CANCELLED) {
-        metrics.cancelled++;
-      }
-    });
-
-    if (ratingCount > 0) {
-      metrics.averageRating = totalRatings / ratingCount;
-    }
-
-    return metrics;
   }
 
-  async getJobPerformance(tenantId: string, limit: number = 10): Promise<JobPerformance[]> {
-    const jobs = await this.jobRepository.find({
-      where: { tenantId },
-      relations: ['applications'],
-      order: { createdAt: 'DESC' },
-      take: limit,
-    });
-
-    const performance = await Promise.all(
-      jobs.map(async job => {
-        const applications = await this.applicationRepository.find({
-          where: { jobId: job.id },
-        });
-
-        return {
-          jobId: job.id,
-          jobTitle: job.title,
-          applicationsCount: applications.length,
-          shortlistedCount: applications.filter(a => a.status === ApplicationStatus.SHORTLISTED).length,
-          interviewsCount: applications.filter(
-            a => a.status === ApplicationStatus.INTERVIEW || a.status === ApplicationStatus.OFFER
-          ).length,
-          offersCount: applications.filter(a => a.status === ApplicationStatus.OFFER).length,
-          hiredCount: applications.filter(a => a.status === ApplicationStatus.HIRED).length,
-        };
-      })
+  private topSkills(tenantId: string, jobId?: string): Promise<{ skill: string; count: number }[]> {
+    return this.dataSource.query(
+      `SELECT MIN(skill) AS skill, COUNT(DISTINCT c.id)::int AS count
+         FROM candidates c, jsonb_array_elements_text(COALESCE(c.skills, '[]')::jsonb) skill
+        WHERE c."tenantId" = $1
+          AND ($2::text IS NULL OR EXISTS (
+                SELECT 1 FROM applications a WHERE a."candidateId" = c.id AND a."jobId"::text = $2))
+        GROUP BY LOWER(skill) ORDER BY count DESC, skill LIMIT 10`,
+      [tenantId, jobId || null],
     );
-
-    return performance.sort((a, b) => b.applicationsCount - a.applicationsCount);
   }
 
-  async getTimeToHire(tenantId: string): Promise<{ averageDays: number; median: number }> {
-    const hiredApplications = await this.applicationRepository
-      .createQueryBuilder('application')
-      .leftJoin('application.job', 'job')
-      .where('job.tenantId = :tenantId', { tenantId })
-      .andWhere('application.status = :status', { status: ApplicationStatus.HIRED })
-      .getMany();
-
-    if (hiredApplications.length === 0) {
-      return { averageDays: 0, median: 0 };
-    }
-
-    const daysToHire = hiredApplications.map(app => {
-      const start = new Date(app.createdAt);
-      const end = new Date(app.updatedAt);
-      return Math.floor((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+  private async requisitionAging(tenantId: string) {
+    const open = await this.dataSource.manager.find(JobRequisition, {
+      where: {
+        tenantId,
+        status: In([RequisitionStatus.APPROVED, RequisitionStatus.POSTED, RequisitionStatus.ACTIVE_HIRING]),
+      },
+      select: { id: true, approvedAt: true },
     });
-
-    const average = daysToHire.reduce((sum, days) => sum + days, 0) / daysToHire.length;
-
-    daysToHire.sort((a, b) => a - b);
-    const median = daysToHire[Math.floor(daysToHire.length / 2)];
-
-    return {
-      averageDays: Math.round(average),
-      median,
-    };
-  }
-
-  async getApplicationTrends(
-    tenantId: string,
-    days: number = 30
-  ): Promise<Array<{ date: string; count: number }>> {
-    const startDate = new Date();
-    startDate.setDate(startDate.getDate() - days);
-
-    const applications = await this.applicationRepository
-      .createQueryBuilder('application')
-      .leftJoin('application.job', 'job')
-      .where('job.tenantId = :tenantId', { tenantId })
-      .andWhere('application.createdAt >= :startDate', { startDate })
-      .orderBy('application.createdAt', 'ASC')
-      .getMany();
-
-    const dailyCounts: Record<string, number> = {};
-
-    applications.forEach(app => {
-      const date = app.createdAt.toISOString().split('T')[0];
-      dailyCounts[date] = (dailyCounts[date] || 0) + 1;
-    });
-
-    return Object.entries(dailyCounts).map(([date, count]) => ({ date, count }));
-  }
-
-  /**
-   * Oracle-style conversion rates per pipeline stage.
-   * Applied → Screening → Shortlisted → Interview → Offer → Hired.
-   */
-  async getConversionRates(tenantId: string, jobId?: string) {
-    const funnel = await this.getHiringFunnelMetrics(tenantId, jobId);
-    // Applications sit in exactly one status at a time. Build a CUMULATIVE
-    // count per stage (everyone at or past that stage) so conversion rates
-    // never exceed 100%.
-    const applied =
-      funnel.applied + funnel.screening + funnel.shortlisted + funnel.interview + funnel.offer + funnel.hired;
-    const screening =
-      funnel.screening + funnel.shortlisted + funnel.interview + funnel.offer + funnel.hired;
-    const shortlisted = funnel.shortlisted + funnel.interview + funnel.offer + funnel.hired;
-    const interview = funnel.interview + funnel.offer + funnel.hired;
-    const offer = funnel.offer + funnel.hired;
-    const hired = funnel.hired;
-
-    const pct = (num: number, den: number) =>
-      den === 0 ? 0 : Math.round((num / den) * 1000) / 10;
-    return [
-      { stage: 'Applied → Screening', from: applied, to: screening, rate: pct(screening, applied) },
-      { stage: 'Screening → Shortlisted', from: screening, to: shortlisted, rate: pct(shortlisted, screening) },
-      { stage: 'Shortlisted → Interview', from: shortlisted, to: interview, rate: pct(interview, shortlisted) },
-      { stage: 'Interview → Offer', from: interview, to: offer, rate: pct(offer, interview) },
-      { stage: 'Offer → Hired', from: offer, to: hired, rate: pct(hired, offer) },
-    ];
-  }
-
-  /** Source-of-hire: breakdown of applications by `aiAnalysis.source` metadata. */
-  async getSourceOfHire(tenantId: string) {
-    const apps = await this.applicationRepository
-      .createQueryBuilder('application')
-      .leftJoin('application.job', 'job')
-      .where('job.tenantId = :tenantId', { tenantId })
-      .getMany();
-    const counts: Record<string, { applications: number; hired: number }> = {};
-    for (const a of apps) {
-      const src = (a.aiAnalysis as any)?.source || 'Direct';
-      if (!counts[src]) counts[src] = { applications: 0, hired: 0 };
-      counts[src].applications += 1;
-      if (a.status === ApplicationStatus.HIRED) counts[src].hired += 1;
-    }
-    const total = apps.length || 1;
-    return Object.entries(counts)
-      .map(([source, c]) => ({
-        source,
-        applications: c.applications,
-        hired: c.hired,
-        share: Math.round((c.applications / total) * 1000) / 10,
-      }))
-      .sort((a, b) => b.applications - a.applications);
-  }
-
-  /**
-   * Requisition aging buckets (how long open requisitions have been active).
-   * Requires requisitions module data; safe if unavailable.
-   */
-  async getRequisitionAging(tenantId: string) {
-    const jobs = await this.jobRepository.find({
-      where: { tenantId, status: JobStatus.POSTED },
-    });
-    const now = Date.now();
-    const buckets = [
-      { range: '0-7 days', count: 0 },
-      { range: '8-14 days', count: 0 },
-      { range: '15-30 days', count: 0 },
-      { range: '31-60 days', count: 0 },
-      { range: '60+ days', count: 0 },
-    ];
-    for (const j of jobs) {
-      const days = Math.floor((now - new Date(j.createdAt).getTime()) / 86_400_000);
-      if (days <= 7) buckets[0].count += 1;
-      else if (days <= 14) buckets[1].count += 1;
-      else if (days <= 30) buckets[2].count += 1;
-      else if (days <= 60) buckets[3].count += 1;
-      else buckets[4].count += 1;
-    }
-    return buckets;
-  }
-
-  /** Offer acceptance rate. */
-  async getOfferAcceptanceRate(tenantId: string) {
-    const offers = await this.applicationRepository
-      .createQueryBuilder('application')
-      .leftJoin('application.job', 'job')
-      .where('job.tenantId = :tenantId', { tenantId })
-      .andWhere('application.status IN (:...statuses)', {
-        statuses: [ApplicationStatus.OFFER, ApplicationStatus.HIRED, ApplicationStatus.REJECTED],
-      })
-      .getMany();
-
-    const offered = offers.length;
-    const hired = offers.filter((a) => a.status === ApplicationStatus.HIRED).length;
-    const rate = offered === 0 ? 0 : Math.round((hired / offered) * 1000) / 10;
-    return { offered, hired, acceptanceRate: rate };
-  }
-
-  /**
-   * Cost-per-hire, estimated from linked requisition salary midpoints when
-   * present, scaled by a 25% recruiting overhead. Honest heuristic — for
-   * proper analytics you'd pipe in ATS+finance data.
-   */
-  async getCostPerHire(tenantId: string) {
-    const hired = await this.applicationRepository
-      .createQueryBuilder('application')
-      .leftJoinAndSelect('application.job', 'job')
-      .where('job.tenantId = :tenantId', { tenantId })
-      .andWhere('application.status = :status', { status: ApplicationStatus.HIRED })
-      .getMany();
-
-    if (hired.length === 0) return { averageUsd: 0, totalHires: 0 };
-
-    const sum = hired.reduce((acc, app) => {
-      const job = app.job as any;
-      const mid =
-        (job?.salaryMin && job?.salaryMax) ? (Number(job.salaryMin) + Number(job.salaryMax)) / 2 : 0;
-      return acc + mid * 0.25; // 25% recruiting overhead heuristic
-    }, 0);
-    return {
-      averageUsd: Math.round(sum / hired.length),
-      totalHires: hired.length,
-    };
+    const ages = open.map((r) => Math.floor((Date.now() - r.approvedAt.getTime()) / DAY));
+    return AGE_BUCKETS.map(({ range, upTo }, i) => ({
+      range,
+      count: ages.filter((age) => age <= upTo && (!i || age > AGE_BUCKETS[i - 1].upTo)).length,
+    }));
   }
 }

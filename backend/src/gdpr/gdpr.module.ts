@@ -1,11 +1,10 @@
 import { Module } from '@nestjs/common';
-import { TypeOrmModule } from '@nestjs/typeorm';
-import { Candidate, Resume, Application } from '../database/entities';
+import { IntegrationsModule } from '../integrations/integrations.module';
 import { GDPRController } from './gdpr.controller';
 import { GDPRService } from './gdpr.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Candidate, Resume, Application])],
+  imports: [IntegrationsModule],
   controllers: [GDPRController],
   providers: [GDPRService],
   exports: [GDPRService],

@@ -26,6 +26,23 @@ export class Candidate {
   @Column({ type: 'simple-json', nullable: true })
   skills: string[];
 
+  @Column({ type: 'simple-json', nullable: true })
+  tags: string[];
+
+  /** Details a recruiter edits by hand; parsed ones stay on each resume. */
+  @Column({ type: 'simple-json', nullable: true })
+  profile: {
+    summary?: string;
+    experience?: any[];
+    education?: any[];
+    certifications?: string[];
+    projects?: any[];
+  };
+
+  /** Set by the unsubscribe link in campaign emails. */
+  @Column({ default: false })
+  emailOptOut: boolean;
+
   @Column({ nullable: true })
   linkedin: string;
 
@@ -35,7 +52,7 @@ export class Candidate {
   @Column({ nullable: true })
   portfolio: string;
 
-  @Column({ nullable: true })
+  @Column({ nullable: true, select: false })
   password: string;
 
   @OneToMany(() => Resume, resume => resume.candidate)

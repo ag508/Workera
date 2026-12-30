@@ -1,3 +1,4 @@
+import { numeric } from '../../numeric.transformer';
 import {
   Entity,
   PrimaryGeneratedColumn,
@@ -159,10 +160,10 @@ export class JobRequisition {
   workModel: WorkModel;
 
   @Column({ name: 'target_start_date', type: 'date' })
-  targetStartDate: Date;
+  targetStartDate: string;
 
   @Column({ name: 'target_fill_date', type: 'date', nullable: true })
-  targetFillDate: Date;
+  targetFillDate: string;
 
   // ============================================================================
   // REPLACEMENT DETAILS
@@ -184,16 +185,16 @@ export class JobRequisition {
   // COMPENSATION
   // ============================================================================
 
-  @Column({ name: 'salary_min', type: 'decimal', precision: 15, scale: 2 })
+  @Column({ name: 'salary_min', type: 'decimal', precision: 15, scale: 2, transformer: numeric })
   salaryMin: number;
 
-  @Column({ name: 'salary_max', type: 'decimal', precision: 15, scale: 2 })
+  @Column({ name: 'salary_max', type: 'decimal', precision: 15, scale: 2, transformer: numeric })
   salaryMax: number;
 
   @Column({ length: 3, default: 'USD' })
   currency: string;
 
-  @Column({ name: 'sign_on_bonus', type: 'decimal', precision: 15, scale: 2, nullable: true })
+  @Column({ name: 'sign_on_bonus', type: 'decimal', precision: 15, scale: 2, transformer: numeric, nullable: true })
   signOnBonus: number;
 
   @Column({ name: 'equity_shares', type: 'int', nullable: true })
@@ -213,7 +214,7 @@ export class JobRequisition {
   @JoinColumn({ name: 'cost_center_id' })
   costCenter: CostCenter;
 
-  @Column({ name: 'budget_reserved', type: 'decimal', precision: 15, scale: 2, default: 0 })
+  @Column({ name: 'budget_reserved', type: 'decimal', precision: 15, scale: 2, transformer: numeric, default: 0 })
   budgetReserved: number;
 
   // ============================================================================

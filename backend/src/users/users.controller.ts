@@ -1,197 +1,191 @@
-import { Controller, Post, Get, Put, Body, Request, HttpCode, HttpStatus } from '@nestjs/common';
-import { UsersService, RegisterUserDto, LoginUserDto, UserAuthResponse, RequestOTPDto, VerifyOTPDto, OnboardingProfileDto, OnboardingCompanyDto } from './users.service';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Put,
+} from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import { UsersService } from './users.service';
+import {
+  AcceptInvitationDto,
+  ChangePasswordDto,
+  EmailDto,
+  InviteUserDto,
+  LoginUserDto,
+  OnboardingCompanyDto,
+  RegisterUserDto,
+  RequestRegistrationDto,
+  ResetPasswordDto,
+  UpdateMemberDto,
+  UpdateProfileDto,
+  VerifyOTPDto,
+} from './users.dto';
 import { Public } from '../auth/decorators/public.decorator';
+import { AuthUser, CurrentUser } from '../auth/decorators/current-user.decorator';
+import { AnyRole, Roles, UserRole } from '../common/decorators/roles.decorator';
+
+const LoginLimit = () => Throttle({ sustained: { ttl: 60000, limit: 10 } });
+const SendCodeLimit = () => Throttle({ sustained: { ttl: 60000, limit: 5 } });
 
 @Controller('users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
-  // ============================================================================
-  // STANDARD AUTH (PASSWORD-BASED)
-  // ============================================================================
+  // ---- Sign in, sign up, reset ------------------------------------------------
 
-  /**
-   * Register a new user (password-based)
-   */
   @Public()
-  @Post('register')
-  async register(@Body() dto: RegisterUserDto): Promise<UserAuthResponse> {
-    return this.usersService.register(dto);
-  }
-
-  /**
-   * Login user (password-based)
-   */
-  @Public()
+  @LoginLimit()
   @Post('login')
   @HttpCode(HttpStatus.OK)
-  async login(@Body() dto: LoginUserDto): Promise<UserAuthResponse> {
+  login(@Body() dto: LoginUserDto) {
     return this.usersService.login(dto);
   }
 
-  // ============================================================================
-  // OTP-BASED AUTH
-  // ============================================================================
-
-  /**
-   * Request OTP for login
-   */
   @Public()
+  @SendCodeLimit()
   @Post('otp/request-login')
   @HttpCode(HttpStatus.OK)
-  async requestLoginOTP(@Body() dto: RequestOTPDto) {
-    return this.usersService.requestLoginOTP(dto);
+  requestLoginOTP(@Body() dto: EmailDto) {
+    return this.usersService.requestLoginOTP(dto.email);
   }
 
-  /**
-   * Verify OTP and login
-   */
   @Public()
+  @LoginLimit()
   @Post('otp/verify-login')
   @HttpCode(HttpStatus.OK)
-  async verifyOTPAndLogin(@Body() dto: VerifyOTPDto): Promise<UserAuthResponse> {
+  verifyOTPAndLogin(@Body() dto: VerifyOTPDto) {
     return this.usersService.verifyOTPAndLogin(dto);
   }
 
-  /**
-   * Request OTP for registration (email verification)
-   */
   @Public()
+  @SendCodeLimit()
   @Post('otp/request-register')
   @HttpCode(HttpStatus.OK)
-  async requestRegistrationOTP(@Body() body: { email: string; firstName: string }) {
-    return this.usersService.requestRegistrationOTP(body.email, body.firstName);
+  requestRegistrationOTP(@Body() dto: RequestRegistrationDto) {
+    return this.usersService.requestRegistrationOTP(dto.email, dto.firstName);
   }
 
-  /**
-   * Verify OTP and complete registration
-   */
+  /** Creates the company (tenant) and its first admin. */
   @Public()
+  @LoginLimit()
   @Post('otp/verify-register')
-  async verifyOTPAndRegister(
-    @Body() dto: RegisterUserDto & { otpCode: string },
-  ): Promise<UserAuthResponse> {
+  verifyOTPAndRegister(@Body() dto: RegisterUserDto) {
     return this.usersService.verifyOTPAndRegister(dto);
   }
 
-  /**
-   * Request password reset OTP
-   */
   @Public()
+  @SendCodeLimit()
   @Post('otp/request-password-reset')
   @HttpCode(HttpStatus.OK)
-  async requestPasswordResetOTP(@Body() body: { email: string; tenantId: string }) {
-    return this.usersService.requestPasswordResetOTP(body.email, body.tenantId);
+  requestPasswordResetOTP(@Body() dto: EmailDto) {
+    return this.usersService.requestPasswordResetOTP(dto.email);
   }
 
-  /**
-   * Reset password with OTP
-   */
   @Public()
+  @LoginLimit()
   @Post('otp/reset-password')
   @HttpCode(HttpStatus.OK)
-  async resetPasswordWithOTP(
-    @Body() body: { email: string; otpCode: string; newPassword: string; tenantId: string },
-  ) {
-    return this.usersService.resetPasswordWithOTP(
-      body.email,
-      body.otpCode,
-      body.newPassword,
-      body.tenantId,
-    );
+  resetPasswordWithOTP(@Body() dto: ResetPasswordDto) {
+    return this.usersService.resetPasswordWithOTP(dto);
   }
 
-  // ============================================================================
-  // USER PROFILE
-  // ============================================================================
+  /** From the link in an invitation. Signs the person in. */
+  @Public()
+  @LoginLimit()
+  @Post('invitation/accept')
+  @HttpCode(HttpStatus.OK)
+  acceptInvitation(@Body() dto: AcceptInvitationDto) {
+    return this.usersService.acceptInvitation(dto);
+  }
 
-  /**
-   * Get current user profile
-   */
+  // ---- My account -------------------------------------------------------------
+
   @Get('me')
-  async getProfile(@Request() req: any) {
-    const { sub: userId, tenantId } = req.user;
-    const user = await this.usersService.findById(userId, tenantId);
-    if (user) {
-      const { password: _, ...userData } = user;
-      return userData;
-    }
-    return null;
+  getProfile(@CurrentUser() user: AuthUser) {
+    return this.usersService.getById(user.userId, user.tenantId);
   }
 
-  /**
-   * Get all users for tenant (admin only)
-   */
-  @Get()
-  async findAll(@Request() req: any) {
-    const { tenantId } = req.user;
-    return this.usersService.findAll(tenantId);
+  @AnyRole()
+  @Patch('me')
+  updateProfile(@CurrentUser() user: AuthUser, @Body() dto: UpdateProfileDto) {
+    return this.usersService.updateProfile(user.userId, user.tenantId, dto);
   }
 
-  // ============================================================================
-  // ONBOARDING
-  // ============================================================================
+  @AnyRole()
+  @LoginLimit()
+  @Post('me/change-password')
+  @HttpCode(HttpStatus.OK)
+  changePassword(@CurrentUser() user: AuthUser, @Body() dto: ChangePasswordDto) {
+    return this.usersService.changePassword(user.userId, user.tenantId, dto);
+  }
 
-  /**
-   * Get onboarding status
-   */
+  // ---- Onboarding ---------------------------------------------------------------
+
   @Get('onboarding/status')
-  async getOnboardingStatus(@Request() req: any) {
-    const { sub: userId, tenantId } = req.user;
-    return this.usersService.getOnboardingStatus(userId, tenantId);
+  getOnboardingStatus(@CurrentUser() user: AuthUser) {
+    return this.usersService.getOnboardingStatus(user.userId, user.tenantId);
   }
 
-  /**
-   * Update profile info (onboarding step 1)
-   */
+  @AnyRole()
   @Put('onboarding/profile')
-  async updateOnboardingProfile(
-    @Request() req: any,
-    @Body() dto: OnboardingProfileDto,
-  ) {
-    const { sub: userId, tenantId } = req.user;
-    return this.usersService.updateOnboardingProfile(userId, tenantId, dto);
+  updateOnboardingProfile(@CurrentUser() user: AuthUser, @Body() dto: UpdateProfileDto) {
+    return this.usersService.updateProfile(user.userId, user.tenantId, dto);
   }
 
-  /**
-   * Update company info (onboarding step 2)
-   */
+  @Roles(UserRole.ADMIN)
   @Put('onboarding/company')
-  async updateOnboardingCompany(
-    @Request() req: any,
-    @Body() dto: OnboardingCompanyDto,
-  ) {
-    const { sub: userId, tenantId } = req.user;
-    return this.usersService.updateOnboardingCompany(userId, tenantId, dto);
+  updateOnboardingCompany(@CurrentUser() user: AuthUser, @Body() dto: OnboardingCompanyDto) {
+    return this.usersService.updateCompany(user.userId, user.tenantId, dto);
   }
 
-  /**
-   * Complete onboarding
-   */
+  @AnyRole()
   @Post('onboarding/complete')
   @HttpCode(HttpStatus.OK)
-  async completeOnboarding(@Request() req: any) {
-    const { sub: userId, tenantId } = req.user;
-    return this.usersService.completeOnboarding(userId, tenantId);
+  completeOnboarding(@CurrentUser() user: AuthUser) {
+    return this.usersService.finishOnboarding(user.userId, user.tenantId, true);
   }
 
-  /**
-   * Skip onboarding
-   */
+  @AnyRole()
   @Post('onboarding/skip')
   @HttpCode(HttpStatus.OK)
-  async skipOnboarding(@Request() req: any) {
-    const { sub: userId, tenantId } = req.user;
-    return this.usersService.skipOnboarding(userId, tenantId);
+  skipOnboarding(@CurrentUser() user: AuthUser) {
+    return this.usersService.finishOnboarding(user.userId, user.tenantId, false);
   }
 
-  /**
-   * Dismiss tutorial
-   */
+  @AnyRole()
   @Post('tutorial/dismiss')
   @HttpCode(HttpStatus.OK)
-  async dismissTutorial(@Request() req: any) {
-    const { sub: userId, tenantId } = req.user;
-    return this.usersService.dismissTutorial(userId, tenantId);
+  dismissTutorial(@CurrentUser() user: AuthUser) {
+    return this.usersService.dismissTutorial(user.userId, user.tenantId);
+  }
+
+  // ---- Team -----------------------------------------------------------------------
+
+  /** Teammates, for pickers such as "interviewer" and "hiring manager". */
+  @Get()
+  findAll(@CurrentUser() user: AuthUser) {
+    return this.usersService.findAll(user.tenantId);
+  }
+
+  @Roles(UserRole.ADMIN)
+  @Post('invite')
+  invite(@CurrentUser() user: AuthUser, @Body() dto: InviteUserDto) {
+    return this.usersService.invite(user, dto);
+  }
+
+  @Roles(UserRole.ADMIN)
+  @Patch(':id')
+  updateMember(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateMemberDto,
+  ) {
+    return this.usersService.updateMember(user.tenantId, id, dto);
   }
 }

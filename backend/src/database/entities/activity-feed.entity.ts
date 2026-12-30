@@ -24,6 +24,7 @@ export enum ActivityType {
   BULK_IMPORT = 'bulk_import',
   DATA_EXPORTED = 'data_exported',
   CANDIDATE_DELETED = 'candidate_deleted',
+  REQUISITION_UPDATED = 'requisition_updated',
 }
 
 @Entity('activity_feed')

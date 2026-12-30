@@ -1,3 +1,4 @@
+import { numeric } from '../numeric.transformer';
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn } from 'typeorm';
 import { ApplicationForm } from './application-form.entity';
 import { CandidateUser } from './candidate-user.entity';
@@ -24,11 +25,11 @@ export class FormSubmission {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @ManyToOne(() => ApplicationForm, form => form.submissions)
+  @ManyToOne(() => ApplicationForm, form => form.submissions, { nullable: true })
   @JoinColumn({ name: 'formId' })
   form: ApplicationForm;
 
-  @Column()
+  @Column({ nullable: true })
   formId: string;
 
   @ManyToOne(() => CandidateUser, { nullable: true })
@@ -64,7 +65,7 @@ export class FormSubmission {
   @Column({ type: 'text', nullable: true })
   reviewerNotes: string;
 
-  @Column({ type: 'decimal', precision: 5, scale: 2, nullable: true })
+  @Column({ type: 'decimal', precision: 5, scale: 2, transformer: numeric, nullable: true })
   aiMatchScore: number;
 
   @Column({ type: 'simple-json', nullable: true })

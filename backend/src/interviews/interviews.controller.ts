@@ -1,168 +1,147 @@
-import { Controller, Get, Post, Put, Body, Param, Query } from '@nestjs/common';
+import { AnyRole } from '../common/decorators/roles.decorator';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Put,
+} from '@nestjs/common';
+import {
+  IsArray,
+  IsEnum,
+  IsIn,
+  IsInt,
+  IsISO8601,
+  IsOptional,
+  IsString,
+  IsTimeZone,
+  IsUrl,
+  IsUUID,
+  Max,
+  Min,
+} from 'class-validator';
+import { AuthUser, CurrentUser } from '../auth/decorators/current-user.decorator';
+import { InterviewStatus, InterviewType } from '../database/entities';
+import { VideoPlatform } from '../integrations/meetings.service';
 import { InterviewsService } from './interviews.service';
-import { InterviewType, InterviewStatus } from '../database/entities';
-import { Public } from '../auth/decorators/public.decorator';
 
-export class ScheduleInterviewDto {
-  applicationId: string;
-  type: InterviewType;
-  scheduledAt: string; // ISO date string
-  durationMinutes?: number;
-  meetingLink?: string;
-  location?: string;
-  notes?: string;
-  interviewerId?: string;
-  tenantId: string;
+const WebLink = () => IsUrl({ protocols: ['http', 'https'], require_protocol: true });
+
+export class InterviewDetailsDto {
+  @IsOptional() @WebLink() meetingLink?: string;
+  @IsOptional() @IsString() location?: string;
+  @IsOptional() @IsString() notes?: string;
+}
+
+export class ScheduleInterviewDto extends InterviewDetailsDto {
+  @IsUUID() applicationId: string;
+  @IsEnum(InterviewType) type: InterviewType;
+  @IsISO8601() scheduledAt: string;
+  @IsOptional() @IsInt() @Min(5) @Max(480) durationMinutes?: number;
+  @IsOptional() @IsIn(['zoom', 'teams', 'webex', 'google_meet', 'in_person']) videoPlatform?: VideoPlatform;
+  @IsOptional() @IsUUID() interviewerId?: string;
+  @IsOptional() @IsTimeZone() timezone?: string;
 }
 
 export class UpdateInterviewStatusDto {
-  status: InterviewStatus;
-  tenantId: string;
+  @IsEnum(InterviewStatus) status: InterviewStatus;
 }
 
 export class RescheduleInterviewDto {
-  newTime: string; // ISO date string
-  tenantId: string;
+  @IsISO8601() newTime: string;
 }
 
 export class SubmitFeedbackDto {
-  rating?: number;
-  strengths?: string[];
-  concerns?: string[];
-  recommendation?: string;
-  comments?: string;
-  tenantId: string;
+  @IsOptional() @IsInt() @Min(1) @Max(5) rating?: number;
+  @IsOptional() @IsArray() @IsString({ each: true }) strengths?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) concerns?: string[];
+  @IsOptional() @IsString() recommendation?: string;
+  @IsOptional() @IsString() comments?: string;
 }
 
 @Controller('interviews')
 export class InterviewsController {
-  constructor(private readonly interviewsService: InterviewsService) { }
+  constructor(private readonly interviews: InterviewsService) {}
 
-  @Public()
   @Get()
-  async getAllInterviews(@Query('tenantId') tenantId: string) {
-    const interviews = await this.interviewsService.getAllInterviews(
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-    return interviews;
+  list(@CurrentUser() user: AuthUser) {
+    return this.interviews.getAllInterviews(user.tenantId);
   }
 
   @Post()
-  async scheduleInterview(@Body() dto: ScheduleInterviewDto) {
-    const interview = await this.interviewsService.scheduleInterview({
-      ...dto,
-      scheduledAt: new Date(dto.scheduledAt),
-      tenantId: dto.tenantId || '11111111-1111-1111-1111-111111111111',
-    });
-    return {
-      success: true,
-      data: interview,
-    };
+  async schedule(@CurrentUser() user: AuthUser, @Body() dto: ScheduleInterviewDto) {
+    const { interview, warning } = await this.interviews.schedule(
+      { ...dto, scheduledAt: new Date(dto.scheduledAt) },
+      user,
+    );
+    return { success: true, data: interview, warning };
+  }
+
+  @Get('upcoming')
+  async upcoming(@CurrentUser() user: AuthUser) {
+    return { success: true, data: await this.interviews.getUpcomingInterviews(user.tenantId) };
   }
 
   @Get('application/:applicationId')
-  async getInterviewsByApplication(
-    @Param('applicationId') applicationId: string,
-    @Query('tenantId') tenantId: string
+  async forApplication(
+    @CurrentUser() user: AuthUser,
+    @Param('applicationId', ParseUUIDPipe) id: string,
   ) {
-    const interviews = await this.interviewsService.getInterviewsByApplication(
-      applicationId,
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-    return {
-      success: true,
-      data: interviews,
-    };
-  }
-
-  @Public()
-  @Get('upcoming')
-  async getUpcomingInterviews(@Query('tenantId') tenantId: string) {
-    const interviews = await this.interviewsService.getUpcomingInterviews(
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-    return {
-      success: true,
-      data: interviews,
-    };
+    const data = await this.interviews.getInterviewsByApplication(id, user.tenantId);
+    return { success: true, data };
   }
 
   @Get(':id')
-  async getInterview(
-    @Param('id') id: string,
-    @Query('tenantId') tenantId: string
+  async get(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return { success: true, data: await this.interviews.require(id, user.tenantId) };
+  }
+
+  @Patch(':id')
+  async update(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: InterviewDetailsDto,
   ) {
-    const interview = await this.interviewsService.getInterviewById(
-      id,
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-    return {
-      success: !!interview,
-      data: interview,
-    };
+    return { success: true, data: await this.interviews.updateDetails(id, dto, user) };
   }
 
   @Put(':id/status')
-  async updateInterviewStatus(
-    @Param('id') id: string,
-    @Body() dto: UpdateInterviewStatusDto
+  async updateStatus(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateInterviewStatusDto,
   ) {
-    const interview = await this.interviewsService.updateInterviewStatus(
-      id,
-      dto.status,
-      dto.tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-    return {
-      success: !!interview,
-      data: interview,
-    };
+    return { success: true, data: await this.interviews.updateStatus(id, dto.status, user) };
   }
 
   @Put(':id/reschedule')
-  async rescheduleInterview(
-    @Param('id') id: string,
-    @Body() dto: RescheduleInterviewDto
+  async reschedule(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RescheduleInterviewDto,
   ) {
-    const interview = await this.interviewsService.rescheduleInterview(
-      id,
-      new Date(dto.newTime),
-      dto.tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-    return {
-      success: !!interview,
-      data: interview,
-    };
+    const data = await this.interviews.reschedule(id, new Date(dto.newTime), user);
+    return { success: true, data };
   }
 
+  // An interviewer may well be a viewer.
+  @AnyRole()
   @Put(':id/feedback')
-  async submitFeedback(
-    @Param('id') id: string,
-    @Body() dto: SubmitFeedbackDto
+  async feedback(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SubmitFeedbackDto,
   ) {
-    const { tenantId, ...feedback } = dto;
-    const interview = await this.interviewsService.submitFeedback(
-      id,
-      feedback,
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-    return {
-      success: !!interview,
-      data: interview,
-    };
+    return { success: true, data: await this.interviews.submitFeedback(id, dto, user) };
   }
 
+  @HttpCode(200)
   @Post(':id/send-reminder')
-  async sendReminder(
-    @Param('id') id: string,
-    @Query('tenantId') tenantId: string
-  ) {
-    const result = await this.interviewsService.sendReminder(
-      id,
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-    return {
-      success: result,
-      message: result ? 'Reminder sent successfully' : 'Failed to send reminder',
-    };
+  async remind(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return { success: await this.interviews.sendReminder(id, user.tenantId) };
   }
 }

@@ -1,35 +1,19 @@
-import { Controller, Get, Post, Put, Delete, Body, Param, Query } from '@nestjs/common';
+import { AnyRole } from '../common/decorators/roles.decorator';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+} from '@nestjs/common';
 import { JobsService } from './jobs.service';
 import { AiService } from '../ai/ai.service';
 import { ApplicantSearchService, ApplicantFilters } from './applicant-search.service';
-import { JobStatus, Job } from '../database/entities';
-import { Public } from '../auth/decorators/public.decorator';
-
-export class CreateJobDto {
-  title: string;
-  description?: string;
-  company?: string;
-  generateWithAI?: boolean;
-  tenantId?: string; // In production, from auth context
-  requirements?: string[];
-}
-
-export class PostJobDto {
-  channels: string[];
-  tenantId?: string; // In production, from auth context
-}
-
-export class UpdateJobDto {
-  title?: string;
-  description?: string;
-  company?: string;
-  location?: string;
-  type?: string;
-  salary?: string;
-  requirements?: string[];
-  status?: string;
-  tenantId?: string; // In production, from auth context
-}
+import { AuthUser, CurrentUser } from '../auth/decorators/current-user.decorator';
+import { CreateJobDto, PostJobDto, UpdateJobDto } from './jobs.dto';
 
 @Controller('jobs')
 export class JobsController {
@@ -39,130 +23,73 @@ export class JobsController {
     private readonly applicantSearch: ApplicantSearchService,
   ) { }
 
-  @Public()
   @Get()
-  async getAllJobs(@Query('tenantId') tenantId?: string) {
-    const jobs = await this.jobsService.getAllJobs(tenantId || '11111111-1111-1111-1111-111111111111');
-    return {
-      success: true,
-      data: jobs,
-    };
+  async getAllJobs(@CurrentUser() user: AuthUser) {
+    return { success: true, data: await this.jobsService.getAllJobs(user.tenantId) };
   }
 
-  @Public()
   @Get(':id')
-  async getJob(
-    @Param('id') id: string,
-    @Query('tenantId') tenantId?: string
-  ) {
-    const job = await this.jobsService.getJobById(id, tenantId || '11111111-1111-1111-1111-111111111111');
-    return {
-      success: !!job,
-      data: job,
-    };
+  async getJob(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return { success: true, data: await this.jobsService.requireJob(id, user.tenantId) };
   }
 
   @Post()
-  async createJob(@Body() dto: CreateJobDto) {
-    let description = dto.description;
-
-    if (dto.generateWithAI && !description) {
-      description = await this.aiService.generateJobDescription(
-        dto.title,
-        dto.company,
-        dto.requirements,
-      );
+  async createJob(@CurrentUser() user: AuthUser, @Body() dto: CreateJobDto) {
+    const { generateWithAI, ...fields } = dto;
+    if (generateWithAI && !fields.description) {
+      const { jobDescription } = await this.aiService.generateJobDescription({
+        ...fields,
+        jobTitle: fields.title,
+      });
+      fields.description = jobDescription;
     }
-
-    const job = await this.jobsService.createJob(
-      dto.title,
-      description || '',
-      dto.tenantId || '11111111-1111-1111-1111-111111111111',
-      dto.company,
-      dto.requirements,
-    );
-
-    return {
-      success: true,
-      data: job,
-    };
+    return { success: true, data: await this.jobsService.createJob(user.tenantId, fields) };
   }
 
+  /** Publish. Also reopens a closed job. */
   @Put(':id/post')
-  async postJob(@Param('id') id: string, @Body() dto: PostJobDto) {
-    const job = await this.jobsService.postJob(
-      id,
-      dto.tenantId || '11111111-1111-1111-1111-111111111111',
-      dto.channels
-    );
+  async postJob(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: PostJobDto,
+  ) {
+    return { success: true, data: await this.jobsService.postJob(id, user.tenantId, dto.channels) };
+  }
 
-    return {
-      success: !!job,
-      data: job,
-    };
+  @Put(':id/close')
+  async closeJob(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return { success: true, data: await this.jobsService.closeJob(id, user.tenantId) };
   }
 
   @Put(':id')
-  async updateJob(@Param('id') id: string, @Body() dto: UpdateJobDto) {
-    const { tenantId, ...updates } = dto;
-
-    // Cast string status to JobStatus enum if present
-    const jobUpdates: Partial<Job> = { ...updates } as any;
-    if (updates.status) {
-      jobUpdates.status = updates.status as JobStatus;
-    }
-
-    const job = await this.jobsService.updateJob(
-      id,
-      tenantId || '11111111-1111-1111-1111-111111111111',
-      jobUpdates
-    );
-
-    return {
-      success: !!job,
-      data: job,
-    };
+  async updateJob(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateJobDto,
+  ) {
+    return { success: true, data: await this.jobsService.updateJob(id, user.tenantId, dto) };
   }
 
   @Delete(':id')
-  async deleteJob(
-    @Param('id') id: string,
-    @Query('tenantId') tenantId?: string
-  ) {
-    const success = await this.jobsService.deleteJob(
-      id,
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-
-    return {
-      success,
-    };
+  async deleteJob(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    await this.jobsService.deleteJob(id, user.tenantId);
+    return { success: true };
   }
 
   @Post(':id/duplicate')
-  async duplicateJob(
-    @Param('id') id: string,
-    @Query('tenantId') tenantId?: string
-  ) {
-    const job = await this.jobsService.duplicateJob(
-      id,
-      tenantId || '11111111-1111-1111-1111-111111111111'
-    );
-
-    return {
-      success: !!job,
-      data: job,
-    };
+  async duplicateJob(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return { success: true, data: await this.jobsService.duplicateJob(id, user.tenantId) };
   }
 
   /**
    * Two-stage AI applicant search.
    * Body: { filters?, prompt?, topN?, preFilterMax? }
    */
+  @AnyRole()
   @Post(':id/applicants/ai-search')
   async aiSearchApplicants(
-    @Param('id') id: string,
-    @Query('tenantId') tenantId: string,
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body()
     body: {
       filters?: ApplicantFilters;
@@ -171,8 +98,7 @@ export class JobsController {
       preFilterMax?: number;
     },
   ) {
-    const tid = tenantId || '11111111-1111-1111-1111-111111111111';
-    const result = await this.applicantSearch.search(tid, id, body || {});
+    const result = await this.applicantSearch.search(user.tenantId, id, body || {});
     return { success: true, data: result };
   }
 }

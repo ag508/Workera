@@ -1,432 +1,328 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { Candidate, Resume, Application, ApplicationStatus } from '../database/entities';
-import { ResumeParserService } from './resume-parser.service';
+import { In, Repository } from 'typeorm';
+import { ActivityFeedService } from '../activity-feed/activity-feed.service';
 import { AiService } from '../ai/ai.service';
-import { NotificationsService } from '../notifications/notifications.service';
+import { ApplicationsService } from '../applications/applications.service';
+import { ResumeIntakeService } from '../applications/resume-intake.service';
+import { AuthUser } from '../auth/decorators/current-user.decorator';
+import { Candidate, Job, Resume } from '../database/entities';
+import { ActivityType } from '../database/entities/activity-feed.entity';
+import { unsubscribeUrl } from '../email/unsubscribe';
+import { WorkeraEmailService } from '../email/workera-email.service';
+import { FilesService, hasText, ResumeFile, ResumeUploadDto } from '../files/files.service';
+import { GDPRService } from '../gdpr/gdpr.service';
+import { AIResumeParserService, jobCriteria } from './ai-resume-parser.service';
+import {
+  CreateCandidateDto,
+  ImportCandidateDto,
+  SearchCandidatesDto,
+  UpdateCandidateDto,
+} from './candidates.dto';
+
+const COLUMNS = [
+  'firstName',
+  'lastName',
+  'phone',
+  'location',
+  'skills',
+  'linkedin',
+  'github',
+  'portfolio',
+] as const;
+const PROFILE = ['summary', 'experience', 'education', 'certifications', 'projects'] as const;
+
+class KnownCandidate extends ConflictException {
+  constructor(
+    readonly candidate: Candidate,
+    email: string,
+  ) {
+    super(`${email} is already in your candidates`);
+  }
+}
+
+const ROW_PROBLEM: Record<string, string> = {
+  email: 'the email address is missing or not valid',
+  firstName: 'the name is missing',
+  lastName: 'the last name is missing',
+};
 
 @Injectable()
 export class CandidatesService {
+  private readonly logger = new Logger(CandidatesService.name);
+
   constructor(
-    @InjectRepository(Candidate)
-    private candidateRepository: Repository<Candidate>,
-    @InjectRepository(Resume)
-    private resumeRepository: Repository<Resume>,
-    @InjectRepository(Application)
-    private applicationRepository: Repository<Application>,
-    private resumeParserService: ResumeParserService,
-    private aiService: AiService,
-    private notificationsService: NotificationsService,
+    @InjectRepository(Candidate) private readonly candidates: Repository<Candidate>,
+    private readonly applications: ApplicationsService,
+    private readonly intake: ResumeIntakeService,
+    private readonly parser: AIResumeParserService,
+    private readonly files: FilesService,
+    private readonly ai: AiService,
+    private readonly email: WorkeraEmailService,
+    private readonly activity: ActivityFeedService,
+    private readonly privacy: GDPRService,
   ) {}
 
-  async createCandidate(data: {
-    email: string;
-    firstName: string;
-    lastName: string;
-    phone?: string;
-    location?: string;
-    tenantId: string;
-  }) {
-    const candidate = this.candidateRepository.create(data);
-    return await this.candidateRepository.save(candidate);
+  async create(dto: CreateCandidateDto, actor: AuthUser): Promise<Candidate> {
+    await this.requireNew(dto.email, actor.tenantId);
+    const candidate = await this.candidates.save(
+      this.candidates.create({ ...dto, skills: dto.skills || [], tenantId: actor.tenantId }),
+    );
+    await this.log(ActivityType.CANDIDATE_CREATED, candidate, actor, 'was added');
+    return candidate;
   }
 
-  async getAllCandidates(tenantId: string) {
-    return await this.candidateRepository.find({
-      where: { tenantId },
-      relations: ['resumes', 'applications'],
-      order: { createdAt: 'DESC' },
-    });
-  }
-
-  async getCandidateById(id: string, tenantId: string) {
-    return await this.candidateRepository.findOne({
-      where: { id, tenantId },
-      relations: ['resumes', 'applications'],
-    });
-  }
-
-  async updateCandidate(
-    id: string,
-    data: {
-      firstName?: string;
-      lastName?: string;
-      phone?: string;
-      location?: string;
-      skills?: string[];
-      summary?: string;
-      experience?: any[];
-      education?: any[];
-      certifications?: string[];
-      projects?: any[];
-      linkedin?: string;
-      github?: string;
-      portfolio?: string;
-    },
-    tenantId: string
-  ) {
-    const candidate = await this.getCandidateById(id, tenantId);
-    if (!candidate) {
-      throw new NotFoundException('Candidate not found');
+  /** Uploading the same folder again changes nothing. */
+  async fromFolder({ resume, jobId }: { resume: ResumeUploadDto; jobId?: string }, actor: AuthUser) {
+    let candidate: Candidate;
+    let isNew = true;
+    try {
+      candidate = await this.createFromResume(resume, actor, true);
+    } catch (error) {
+      if (!(error instanceof KnownCandidate)) throw error;
+      candidate = error.candidate;
+      isNew = false;
     }
-
-    // Update allowed fields
-    if (data.firstName !== undefined) candidate.firstName = data.firstName;
-    if (data.lastName !== undefined) candidate.lastName = data.lastName;
-    if (data.phone !== undefined) candidate.phone = data.phone;
-    if (data.location !== undefined) candidate.location = data.location;
-    if (data.skills !== undefined) candidate.skills = data.skills;
-
-    // Store additional profile data as JSON in a field (or use a separate profile table)
-    // For now, we'll store in metadata
-    (candidate as any).metadata = {
-      summary: data.summary,
-      experience: data.experience,
-      education: data.education,
-      certifications: data.certifications,
-      projects: data.projects,
-      linkedin: data.linkedin,
-      github: data.github,
-      portfolio: data.portfolio,
-    };
-
-    return await this.candidateRepository.save(candidate);
+    let onJob = false;
+    if (jobId) {
+      try {
+        await this.applications.add(actor.tenantId, candidate.id, jobId, actor);
+        onJob = true;
+      } catch (error) {
+        if (!(error instanceof ConflictException)) throw error;
+      }
+    }
+    const { id, firstName, lastName, email } = candidate;
+    return { candidate: { id, firstName, lastName, email }, isNew, onJob };
   }
 
-  async uploadResume(candidateId: string, resumeText: string, tenantId: string) {
-    const candidate = await this.getCandidateById(candidateId, tenantId);
-    if (!candidate) {
-      throw new NotFoundException('Candidate not found');
-    }
-
-    // Parse the resume
-    const parsed = this.resumeParserService.parseResumeText(resumeText);
-
-    // Create resume record
-    const resume = this.resumeRepository.create({
-      candidateId,
-      rawText: resumeText,
-      summary: parsed.summary,
-      experience: parsed.experience,
-      education: parsed.education,
-      skills: parsed.skills,
-      certifications: parsed.certifications,
-      isParsed: true,
-    });
-
-    const savedResume = await this.resumeRepository.save(resume);
-
-    // Update candidate skills
-    await this.candidateRepository.update(candidateId, {
-      skills: [...new Set([...candidate.skills, ...parsed.skills])],
-    });
-
-    // Send notification
-    await this.notificationsService.sendResumeProcessedNotification({
-      to: candidate.email,
-      candidateName: `${candidate.firstName} ${candidate.lastName}`,
-    });
-
-    return savedResume;
-  }
-
-  async searchCandidates(query: {
-    skills?: string[];
-    location?: string;
-    tenantId: string;
-    page?: number;
-    limit?: number;
-    sortBy?: string;
-    sortOrder?: 'ASC' | 'DESC';
-    searchTerm?: string;
-    createdAfter?: Date;
-    createdBefore?: Date;
-  }) {
-    const page = query.page || 1;
-    const limit = query.limit || 20;
-    const sortBy = query.sortBy || 'createdAt';
-    const sortOrder = query.sortOrder || 'DESC';
-
-    const queryBuilder = this.candidateRepository
-      .createQueryBuilder('candidate')
-      .where('candidate.tenantId = :tenantId', { tenantId: query.tenantId });
-
-    // Skills filter (ANY match)
-    if (query.skills && query.skills.length > 0) {
-      queryBuilder.andWhere('candidate.skills && :skills', { skills: query.skills });
-    }
-
-    // Location filter (fuzzy match)
-    if (query.location) {
-      queryBuilder.andWhere('candidate.location ILIKE :location', {
-        location: `%${query.location}%`,
-      });
-    }
-
-    // Full-text search across name and email
-    if (query.searchTerm) {
-      queryBuilder.andWhere(
-        '(candidate.firstName ILIKE :search OR candidate.lastName ILIKE :search OR candidate.email ILIKE :search)',
-        { search: `%${query.searchTerm}%` }
+  async createFromResume(upload: ResumeUploadDto, actor: AuthUser, quickly = false): Promise<Candidate> {
+    const file = await this.files.readResume(upload);
+    const { personalInfo } = await (quickly ? this.parser.parseQuickly(file.text) : this.parser.parseResumeWithAI(file.text));
+    if (!personalInfo.email) {
+      throw new BadRequestException(
+        hasText(file.text)
+          ? 'No email address found in this resume. Add the candidate by hand.'
+          : 'No text could be read in this file. Add the candidate by hand and attach the file there.',
       );
     }
-
-    // Date range filters
-    if (query.createdAfter) {
-      queryBuilder.andWhere('candidate.createdAt >= :createdAfter', {
-        createdAfter: query.createdAfter,
-      });
-    }
-
-    if (query.createdBefore) {
-      queryBuilder.andWhere('candidate.createdAt <= :createdBefore', {
-        createdBefore: query.createdBefore,
-      });
-    }
-
-    // Sorting
-    const validSortFields = ['createdAt', 'firstName', 'lastName', 'email', 'location'];
-    const sortField = validSortFields.includes(sortBy) ? sortBy : 'createdAt';
-    queryBuilder.orderBy(`candidate.${sortField}`, sortOrder);
-
-    // Pagination
-    const skip = (page - 1) * limit;
-    queryBuilder.skip(skip).take(limit);
-
-    // Get results and total count
-    const [candidates, total] = await queryBuilder
-      .leftJoinAndSelect('candidate.resumes', 'resume')
-      .getManyAndCount();
-
-    return {
-      data: candidates,
-      pagination: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
-        hasNext: page < Math.ceil(total / limit),
-        hasPrev: page > 1,
-      },
-    };
+    const email = personalInfo.email.toLowerCase();
+    const candidate = await this.candidates.manager.transaction(async (manager) => {
+      // A folder may hold two resumes of one person, read at the same moment.
+      await manager.query('select pg_advisory_xact_lock(hashtext($1))', [`candidate:${actor.tenantId}:${email}`]);
+      await this.requireNew(email, actor.tenantId);
+      return manager.save(
+        manager.create(Candidate, {
+          email,
+          firstName: personalInfo.firstName || email.split('@')[0],
+          lastName: personalInfo.lastName || '',
+          skills: [],
+          tenantId: actor.tenantId,
+        }),
+      );
+    });
+    await this.addResume(candidate, file);
+    await this.log(ActivityType.CANDIDATE_CREATED, candidate, actor, 'was added from a resume');
+    return this.get(candidate.id, actor.tenantId);
   }
 
-  async analyzeCandidate(candidateId: string, jobDescription: string, tenantId: string) {
-    const candidate = await this.candidateRepository.findOne({
-      where: { id: candidateId, tenantId },
-      relations: ['resumes'],
-    });
-
-    if (!candidate || !candidate.resumes || candidate.resumes.length === 0) {
-      throw new NotFoundException('Candidate or resume not found');
-    }
-
-    const latestResume = candidate.resumes[candidate.resumes.length - 1];
-    const analysis = await this.aiService.analyzeResume(latestResume.rawText, jobDescription);
-
-    return {
-      candidate,
-      analysis,
-    };
-  }
-
-  async updateApplicationStatus(
-    applicationId: string,
-    status: string,
-    tenantId: string,
-  ) {
-    const application = await this.applicationRepository.findOne({
-      where: { id: applicationId },
-      relations: ['candidate', 'job', 'job.tenant'],
-    });
-
-    if (!application || application.job.tenantId !== tenantId) {
-      throw new NotFoundException('Application not found');
-    }
-
-    // Update status
-    application.status = status as any;
-    const updated = await this.applicationRepository.save(application);
-
-    // Send notification
-    await this.notificationsService.sendApplicationStatusUpdate({
-      to: application.candidate.email,
-      candidateName: `${application.candidate.firstName} ${application.candidate.lastName}`,
-      jobTitle: application.job.title,
-      companyName: application.job.company || 'the company',
-      status,
-    });
-
-    return updated;
-  }
-
-  async createApplication(data: {
-    candidateId: string;
-    jobId: string;
-    tenantId: string;
-  }) {
-    const candidate = await this.getCandidateById(data.candidateId, data.tenantId);
-    if (!candidate) {
-      throw new NotFoundException('Candidate not found');
-    }
-
-    const application = this.applicationRepository.create({
-      candidateId: data.candidateId,
-      jobId: data.jobId,
-      status: ApplicationStatus.APPLIED,
-    });
-
-    return await this.applicationRepository.save(application);
-  }
-
-  async getApplicationsByJob(jobId: string, tenantId: string) {
-    return await this.applicationRepository.find({
-      where: { jobId },
-      relations: ['candidate', 'job', 'job.tenant'],
+  list(tenantId: string): Promise<Candidate[]> {
+    return this.candidates.find({
+      where: { tenantId },
+      relations: { resumes: true, applications: { job: true } },
       order: { createdAt: 'DESC' },
     });
   }
 
-  // Bulk Operations
-
-  async bulkImportCandidates(
-    candidates: Array<{
-      email: string;
-      firstName: string;
-      lastName: string;
-      phone?: string;
-      location?: string;
-      skills?: string[];
-    }>,
-    tenantId: string
-  ): Promise<{ imported: number; failed: number; errors: string[] }> {
-    let imported = 0;
-    let failed = 0;
-    const errors: string[] = [];
-
-    for (const candidateData of candidates) {
-      try {
-        // Check if candidate already exists
-        const existing = await this.candidateRepository.findOne({
-          where: { email: candidateData.email, tenantId },
-        });
-
-        if (existing) {
-          errors.push(`Candidate with email ${candidateData.email} already exists`);
-          failed++;
-          continue;
-        }
-
-        await this.candidateRepository.save({
-          ...candidateData,
-          tenantId,
-          skills: candidateData.skills || [],
-        });
-
-        imported++;
-      } catch (error) {
-        errors.push(`Failed to import ${candidateData.email}: ${error.message}`);
-        failed++;
-      }
-    }
-
-    return { imported, failed, errors };
+  async get(id: string, tenantId: string): Promise<Candidate> {
+    const candidate = await this.candidates.findOne({
+      where: { id, tenantId },
+      relations: { resumes: true, applications: { job: true } },
+      order: { resumes: { createdAt: 'DESC' } },
+    });
+    if (!candidate) throw new NotFoundException('Candidate not found');
+    return candidate;
   }
 
-  async bulkUpdateApplicationStatus(
-    applicationIds: string[],
-    status: string,
-    tenantId: string
-  ): Promise<{ updated: number; failed: number }> {
-    let updated = 0;
-    let failed = 0;
-
-    for (const id of applicationIds) {
-      try {
-        const result = await this.updateApplicationStatus(id, status, tenantId);
-        if (result) {
-          updated++;
-        } else {
-          failed++;
-        }
-      } catch (error) {
-        failed++;
-      }
+  async update(id: string, dto: UpdateCandidateDto, actor: AuthUser): Promise<Candidate> {
+    const candidate = await this.get(id, actor.tenantId);
+    const changes: Partial<Candidate> = {};
+    for (const key of COLUMNS) if (dto[key] !== undefined) (changes as any)[key] = dto[key];
+    const profile: Record<string, any> = { ...candidate.profile };
+    for (const key of PROFILE) if (dto[key] !== undefined) profile[key] = dto[key];
+    if (Object.keys(profile).length) changes.profile = profile;
+    if (Object.keys(changes).length) {
+      await this.candidates.update(id, changes as any);
+      await this.log(ActivityType.CANDIDATE_UPDATED, candidate, actor, 'was updated');
     }
-
-    return { updated, failed };
+    return this.get(id, actor.tenantId);
   }
 
-  async bulkTagCandidates(
-    candidateIds: string[],
-    tags: string[],
-    tenantId: string
-  ): Promise<{ tagged: number; failed: number }> {
-    let tagged = 0;
-    let failed = 0;
-
-    for (const id of candidateIds) {
-      try {
-        const candidate = await this.getCandidateById(id, tenantId);
-        if (!candidate) {
-          failed++;
-          continue;
-        }
-
-        // Add tags to skills (in production, you'd have a separate tags field)
-        const updatedSkills = [...new Set([...candidate.skills, ...tags])];
-        await this.candidateRepository.update(id, { skills: updatedSkills });
-        tagged++;
-      } catch (error) {
-        failed++;
-      }
-    }
-
-    return { tagged, failed };
+  async uploadResume(
+    id: string,
+    input: { resume?: ResumeUploadDto; resumeText?: string },
+    actor: AuthUser,
+  ): Promise<Resume> {
+    const candidate = await this.get(id, actor.tenantId);
+    const upload = input.resume || {
+      fileName: 'resume.txt',
+      contentBase64: Buffer.from(input.resumeText || '').toString('base64'),
+    };
+    if (!upload.contentBase64) throw new BadRequestException('Attach a resume or paste its text');
+    const resume = await this.addResume(candidate, await this.files.readResume(upload));
+    await this.log(ActivityType.RESUME_UPLOADED, candidate, actor, 'has a new resume');
+    return resume;
   }
 
-  async bulkSendEmail(
-    candidateIds: string[],
-    subject: string,
-    message: string,
-    tenantId: string
-  ): Promise<{ sent: number; failed: number }> {
-    let sent = 0;
-    let failed = 0;
-
-    for (const id of candidateIds) {
-      try {
-        const candidate = await this.getCandidateById(id, tenantId);
-        if (!candidate) {
-          failed++;
-          continue;
-        }
-
-        // Use notification service for custom emails
-        // For now, we'll just count as sent (in production, implement custom email template)
-        sent++;
-      } catch (error) {
-        failed++;
-      }
-    }
-
-    return { sent, failed };
-  }
-
-  async bulkExportCandidates(
-    candidateIds: string[],
-    tenantId: string
-  ): Promise<any[]> {
-    const candidates = await this.candidateRepository
+  async search(tenantId: string, dto: SearchCandidatesDto) {
+    const { page = 1, limit = 20, sortBy = 'createdAt', sortOrder = 'DESC' } = dto;
+    const query = this.candidates
       .createQueryBuilder('candidate')
-      .where('candidate.id IN (:...ids)', { ids: candidateIds })
-      .andWhere('candidate.tenantId = :tenantId', { tenantId })
       .leftJoinAndSelect('candidate.resumes', 'resume')
-      .leftJoinAndSelect('candidate.applications', 'application')
-      .getMany();
+      .where('candidate.tenantId = :tenantId', { tenantId });
 
-    return candidates.map(c => ({
+    const skills = (dto.skills || []).map((s) => s.trim()).filter(Boolean);
+    if (skills.length) {
+      // `skills` is a JSON array in a text column; match whole entries, any of them.
+      const any = skills.map((_, i) => `candidate.skills ILIKE :skill${i}`).join(' OR ');
+      const like = (s: string) => `%${JSON.stringify(s).replace(/[\\%_]/g, '\\$&')}%`;
+      query.andWhere(
+        `(${any})`,
+        Object.fromEntries(skills.map((s, i) => [`skill${i}`, like(s)])),
+      );
+    }
+    if (dto.location) {
+      query.andWhere('candidate.location ILIKE :location', { location: `%${dto.location}%` });
+    }
+    if (dto.searchTerm) {
+      query.andWhere(
+        `(candidate.firstName || ' ' || candidate.lastName || ' ' || candidate.email || ' ' || COALESCE(candidate.skills, '')) ILIKE :term`,
+        { term: `%${dto.searchTerm}%` },
+      );
+    }
+    if (dto.createdAfter) query.andWhere('candidate.createdAt >= :createdAfter', dto);
+    if (dto.createdBefore) query.andWhere('candidate.createdAt <= :createdBefore', dto);
+
+    const [data, total] = await query
+      .orderBy(`candidate.${sortBy}`, sortOrder)
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
+    const totalPages = Math.ceil(total / limit);
+    return {
+      data,
+      pagination: { page, limit, total, totalPages, hasNext: page < totalPages, hasPrev: page > 1 },
+    };
+  }
+
+  /** How the newest resume fits a job, judged by AI when available and by skills otherwise. */
+  async analyze(id: string, jobId: string, tenantId: string) {
+    const candidate = await this.get(id, tenantId);
+    const job = await this.candidates.manager.findOneBy(Job, { id: jobId, tenantId });
+    if (!job) throw new NotFoundException('Job not found');
+    const resume = candidate.resumes.find((r) => r.rawText);
+    if (!resume) throw new BadRequestException('This candidate has no readable resume');
+
+    const criteria = jobCriteria(job);
+    const description = [
+      job.title,
+      job.description,
+      `Skills: ${criteria.skills.join(', ')}`,
+      criteria.minExperience && `At least ${criteria.minExperience} years of experience`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const judged = await this.ai.assessFit(resume.rawText, description);
+    if (judged) return { method: 'ai', ...judged };
+
+    if (!criteria.skills.length && !criteria.minExperience) {
+      throw new BadRequestException('Add skills or experience to the job to compare candidates with it');
+    }
+    const parsed = await this.parser.parseResumeWithAI(resume.rawText);
+    const match = await this.parser.calculateJobMatchScore(parsed, criteria);
+    return {
+      method: 'skills',
+      matchScore: Math.round(match.score),
+      strengths: match.matchedSkills,
+      gaps: match.missingSkills,
+      recommendation: match.recommendations[0] || '',
+    };
+  }
+
+  // ---- Many at once -----------------------------------------------------------------
+
+  /** Row by row, so that one bad line does not stop the others. */
+  async bulkImport(rows: object[], actor: AuthUser) {
+    const errors: string[] = [];
+    for (const [index, given] of rows.entries()) {
+      const row = plainToInstance(ImportCandidateDto, given);
+      const problems = await validate(row, { whitelist: true });
+      if (problems.length) {
+        const name = `${row.firstName || ''} ${row.lastName || ''}`.trim() || row.email;
+        // As a spreadsheet counts: the first row holds the names of the columns.
+        errors.push(`Row ${index + 2}${name ? ` (${name})` : ''}: ${problems.map((p) => ROW_PROBLEM[p.property] || `check "${p.property}"`).join(', ')}`);
+        continue;
+      }
+      try {
+        await this.requireNew(row.email, actor.tenantId);
+        await this.candidates.save(
+          this.candidates.create({ ...row, skills: row.skills || [], tenantId: actor.tenantId }),
+        );
+      } catch (error) {
+        errors.push(`${row.email}: ${error.message}`);
+      }
+    }
+    return { imported: rows.length - errors.length, failed: errors.length, errors };
+  }
+
+  async bulkTag(ids: string[], tags: string[], tenantId: string) {
+    const found = await this.candidates.findBy({ id: In(ids), tenantId });
+    for (const candidate of found) {
+      await this.candidates.update(candidate.id, {
+        tags: [...new Set([...(candidate.tags || []), ...tags])],
+      });
+    }
+    return { tagged: found.length, failed: ids.length - found.length };
+  }
+
+  async bulkEmail(ids: string[], subject: string, message: string, actor: AuthUser) {
+    if (!this.email.isReady()) {
+      throw new BadRequestException('Email is not set up on this server, so nothing can be sent');
+    }
+    const found = await this.candidates.findBy({
+      id: In(ids),
+      tenantId: actor.tenantId,
+      emailOptOut: false,
+    });
+    let sent = 0;
+    let waiting = 0;
+    for (const candidate of found) {
+      const { success, queued, error } = await this.email.sendLetter(
+        candidate.email,
+        { subject, text: message },
+        { tenantId: actor.tenantId, answers: actor, unsubscribeUrl: unsubscribeUrl(candidate.id), notNow: waiting > 0 },
+      );
+      if (queued) waiting++;
+      else if (success) sent++;
+      else this.logger.warn(`Bulk email to candidate ${candidate.id} failed: ${error}`);
+    }
+    return { sent, waiting, failed: ids.length - sent - waiting };
+  }
+
+  async bulkExport(ids: string[], tenantId: string) {
+    const found = await this.candidates.find({
+      where: { id: In(ids), tenantId },
+      relations: { resumes: true, applications: true },
+    });
+    return found.map((c) => ({
       id: c.id,
       email: c.email,
       firstName: c.firstName,
@@ -434,34 +330,58 @@ export class CandidatesService {
       phone: c.phone,
       location: c.location,
       skills: c.skills,
-      resumesCount: c.resumes?.length || 0,
-      applicationsCount: c.applications?.length || 0,
+      tags: c.tags,
+      resumesCount: c.resumes.length,
+      applicationsCount: c.applications.length,
       createdAt: c.createdAt,
     }));
   }
 
-  async bulkDeleteCandidates(
-    candidateIds: string[],
-    tenantId: string
-  ): Promise<{ deleted: number; failed: number }> {
+  /** Removes each candidate with everything that hangs off them, or not at all. */
+  async bulkDelete(ids: string[], actor: AuthUser) {
     let deleted = 0;
-    let failed = 0;
-
-    for (const id of candidateIds) {
+    for (const id of ids) {
+      const candidate = await this.candidates.findOneBy({ id, tenantId: actor.tenantId });
+      if (!candidate) continue;
       try {
-        const candidate = await this.getCandidateById(id, tenantId);
-        if (!candidate) {
-          failed++;
-          continue;
-        }
-
-        await this.candidateRepository.delete(id);
+        await this.privacy.removeFromCompany(candidate);
         deleted++;
       } catch (error) {
-        failed++;
+        this.logger.error(`Could not delete candidate ${id}: ${error.message}`);
       }
     }
+    return { deleted, failed: ids.length - deleted };
+  }
 
-    return { deleted, failed };
+  // ---- Helpers ------------------------------------------------------------------------
+
+  private async addResume(candidate: Candidate, file: ResumeFile): Promise<Resume> {
+    const { manager } = this.candidates;
+    const resume = await manager.transaction((tx) => this.intake.attach(tx, candidate, file));
+    if (resume.rawText) await this.intake.parse(resume);
+    return manager.findOneByOrFail(Resume, { id: resume.id });
+  }
+
+  private async requireNew(email: string, tenantId: string) {
+    const candidate = await this.applications.findCandidate(email, tenantId);
+    if (candidate) throw new KnownCandidate(candidate, email);
+  }
+
+  private async log(type: ActivityType, candidate: Candidate, actor: AuthUser, what: string) {
+    const name = `${candidate.firstName} ${candidate.lastName}`.trim();
+    try {
+      await this.activity.logActivity({
+        tenantId: actor.tenantId,
+        activityType: type,
+        actorId: actor.userId,
+        actorEmail: actor.email,
+        entityType: 'candidate',
+        entityId: candidate.id,
+        entityName: name,
+        description: `${name} ${what}`,
+      });
+    } catch (error) {
+      this.logger.error(`Activity not recorded: ${error.message}`);
+    }
   }
 }

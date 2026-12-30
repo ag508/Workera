@@ -1,0 +1,117 @@
+# Publishing a release on GitHub updates the backend on the server, then the website on AWS Amplify.
+# What it needs is described in docs/DEPLOY.md.
+name: Release
+
+on:
+  release:
+    types: [released]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+env:
+  VERSION: ${{ github.event.release.tag_name }}
+  IMAGE: ${{ vars.DOCKERHUB_USERNAME }}/workera-backend
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5544:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test --workspace=backend
+      - run: npm run test:e2e --workspace=backend
+        env:
+          E2E_DB_PORT: 5544
+      - run: npm run typecheck --workspace=frontend
+      - run: npm run lint --workspace=frontend
+
+  backend:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: backend/Dockerfile
+          build-args: APP_VERSION=${{ env.VERSION }}
+          load: true
+          tags: candidate
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start it with an empty database
+        run: |
+          docker network create try
+          docker run -d --name db --network try -e POSTGRES_PASSWORD=try postgres:17-alpine
+          until docker exec db pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
+          docker run -d --name api --network try -e DB_HOST=db -e DB_PASSWORD=try -e DB_NAME=postgres -e JWT_SECRET=try candidate
+          for i in $(seq 60); do
+            state=$(docker inspect --format '{{.State.Health.Status}}' api)
+            [ "$state" = healthy ] && exit 0
+            sleep 2
+          done
+          docker logs api
+          exit 1
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Publish it on Docker Hub
+        run: |
+          for tag in "$VERSION" latest; do
+            docker tag candidate "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done
+
+  website:
+    needs: backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: production
+    permissions:
+      contents: read
+      id-token: write # signs in to AWS without a stored key
+    steps:
+      # The new website may need the new backend, so the server goes first.
+      - name: Wait until the server runs this version
+        env:
+          API_URL: ${{ vars.API_URL }}
+        run: |
+          for i in $(seq 80); do
+            running=$(curl -fsS -m 10 "$API_URL/health" | jq -r .version || true)
+            [ "$running" = "$VERSION" ] && exit 0
+            echo "The server runs '${running:-nothing}', waiting for '$VERSION'"
+            sleep 15
+          done
+          echo "::error::The server did not switch to $VERSION. The website stays as it was. See update.log on the server."
+          exit 1
+      - uses: actions/checkout@v7
+      - name: Get the current AWS CLI
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfo awscli.zip https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip
+          unzip -q awscli.zip && sudo ./aws/install --update
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: aws amplifygen3 deploy --filter frontend --env production

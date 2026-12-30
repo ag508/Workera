@@ -1,16 +1,20 @@
-import { Module, forwardRef } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { Interview, Application } from '../database/entities';
+import { ActivityFeedModule } from '../activity-feed/activity-feed.module';
+import { ApplicationsModule } from '../applications/applications.module';
+import { Interview } from '../database/entities';
+import { IntegrationsModule } from '../integrations/integrations.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { InterviewsController } from './interviews.controller';
 import { InterviewsService } from './interviews.service';
-import { NotificationsModule } from '../notifications/notifications.module';
-import { IntegrationsModule } from '../integrations/integrations.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Interview, Application]),
+    TypeOrmModule.forFeature([Interview]),
+    ActivityFeedModule,
+    ApplicationsModule,
+    IntegrationsModule,
     NotificationsModule,
-    forwardRef(() => IntegrationsModule),
   ],
   controllers: [InterviewsController],
   providers: [InterviewsService],
