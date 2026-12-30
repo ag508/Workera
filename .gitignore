@@ -40,9 +40,6 @@ yarn-error.log*
 .DS_Store
 Thumbs.db
 
-# Docker
-.dockerignore
-
 # Misc
 *.tsbuildinfo
 .eslintcache
@@ -50,3 +47,6 @@ Thumbs.db
 
 # Backend runtime data (generated caches; seed scripts are tracked)
 backend/data/*.json
+
+# Cloudflare
+.wrangler/

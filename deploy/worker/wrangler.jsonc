@@ -1,0 +1,9 @@
+{
+  // Deploy from this folder: npx wrangler deploy
+  "name": "workera-api",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "vpc_services": [{ "binding": "API", "service_id": "01a2c865-a04d-71f1-8b63-cbaf390d78d8" }]
+}

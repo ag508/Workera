@@ -35,12 +35,12 @@ services:
       db:
         condition: service_healthy
 
-  # Brings visitors in without opening a port on the router. Not running without a token.
+  # Connects the server to the Worker in deploy/worker, without opening a port on the router.
   tunnel:
     image: cloudflare/cloudflared:latest
     profiles: [tunnel]
     restart: unless-stopped
-    command: tunnel --no-autoupdate run
+    command: tunnel --no-autoupdate --protocol quic run
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
 

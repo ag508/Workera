@@ -3,7 +3,7 @@
 | Part | Runs on | Address |
 |---|---|---|
 | Website (`frontend`) | AWS Amplify, app `workera`, Mumbai (`ap-south-1`) | `https://workera.kauzway.com` |
-| Backend (`backend`) and PostgreSQL | Docker on the Ubuntu server, folder `~/workera` | `https://api-workera.kauzway.com` |
+| Backend (`backend`) and PostgreSQL | Docker on the Ubuntu server, folder `~/workera` | `https://workera-api.shy-recipe-61ff.workers.dev` |
 
 The backend can't run on Amplify: it needs live connections, timers and a server that is always on.
 
@@ -47,20 +47,34 @@ waits 20 minutes for the server; if it gives up, use **Re-run failed jobs** on G
 
 ### Reaching it from the internet
 
-The server is behind NAT, so a Cloudflare Tunnel brings the visitors in. It only needs outgoing connections (port 7844);
-nothing has to be opened on the router.
+```
+browser > Cloudflare Worker (workera-api.shy-recipe-61ff.workers.dev) > tunnel > server at home
+```
 
-1. Add the domain in Cloudflare (Free plan) and check the DNS records **before** changing the nameservers, above all
-   the website and mail (`MX`, `TXT`) records. Leave all of them on **DNS only** (grey cloud).
-2. Enter Cloudflare's two nameservers where the domain is registered, and wait until Cloudflare shows it as active.
-3. **Networking > Tunnels > Create a tunnel**, for example `workera`. Only copy the token from the command it shows (the long text
-   after `--token`); don't run the command, because the tunnel runs in Docker.
-4. In the tunnel: **Routes > Add route > Published application**, subdomain `api-workera`, service URL `http://api:3001`.
-   This adds the DNS record by itself.
-5. On the server, put the token in `~/workera/.env` as `TUNNEL_TOKEN=...`, then `docker compose up -d`.
-6. `https://api-workera.kauzway.com/health` answers with the version.
+The server is behind NAT. The tunnel only needs outgoing connections (UDP port 7844), so nothing has to be opened on the
+router. `kauzway.com` stays at BigRock: a normal tunnel address would need the whole domain at Cloudflare, but a Worker has
+an address of its own. Nobody sees it except in job feeds and the browser's developer tools.
 
-The name has only one level (`api-workera`, not `api.workera`), because Cloudflare's free certificate covers no more.
+1. **Tunnel:** in the Cloudflare dashboard, **Workers VPC > Tunnels > Create**, name `workera`. Only copy the token from the
+   command it shows (the long text at the end); don't run the command, because the tunnel runs in Docker.
+2. **Server:** put it in `~/workera/.env` as `TUNNEL_TOKEN=...`, then `docker compose up -d`.
+3. **Service and Worker,** on your computer:
+
+   ```powershell
+   cd deploy\worker
+   npx wrangler login
+   npx wrangler vpc service create workera-api --type http --hostname api --http-port 3001 --tunnel-id TUNNEL_ID
+   # put the id it shows into wrangler.jsonc as service_id
+   npx wrangler deploy
+   ```
+
+4. **Tell the others the address** that `wrangler deploy` shows: `PUBLIC_API_URL` on the server, `API_URL` on GitHub, and
+   `NEXT_PUBLIC_API_URL` in Amplify (command below).
+5. `https://workera-api.shy-recipe-61ff.workers.dev/health` answers with the version.
+
+Free limits: 100,000 requests a day for the Cloudflare account, after that requests fail until midnight UTC. Workers VPC is
+in beta and free for now. If either becomes a problem, a domain of its own at Cloudflare (about $8 to $14 a year) with a normal
+tunnel address replaces the Worker.
 
 ### Google sign-in for calendars
 
@@ -74,7 +88,7 @@ In the repository: **Settings > Secrets and variables > Actions**.
 |---|---|---|
 | Variable | `DOCKERHUB_USERNAME` | the Docker Hub account |
 | Secret | `DOCKERHUB_TOKEN` | a Docker Hub access token with read and write rights |
-| Variable | `API_URL` | `https://api-workera.kauzway.com` |
+| Variable | `API_URL` | the address of the Worker, without `/` at the end |
 | Variable | `AWS_REGION` | `ap-south-1` |
 | Variable | `AWS_ROLE_ARN` | the role below |
 
@@ -95,6 +109,6 @@ aws amplifygen3 deploy --filter frontend --env production
 ```
 
 - Addresses are built in, so deploy again after changing one: `aws amplifygen3 var set NEXT_PUBLIC_API_URL https://... --app workera -e production`
-- Domain: `aws amplifygen3 domain get workera.kauzway.com --app workera` shows its state and the DNS records it needs. They must be **DNS only** in Cloudflare.
+- Domain: `aws amplifygen3 domain get workera.kauzway.com --app workera` shows its state and the three DNS records it needs at BigRock.
 - The build command is saved in Amplify too. Change it in `frontend/amplify.jsonc` and with `aws amplifygen3 app edit --app workera --build-command "..."`.
 - The adapter stays at 1.1.0: Amplify refuses two of the routes that 1.1.1 writes for this site.

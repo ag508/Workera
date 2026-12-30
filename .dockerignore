@@ -1,0 +1,9 @@
+# Only what the backend image needs. Never any .env file.
+*
+!package.json
+!package-lock.json
+!frontend/package.json
+!backend/package.json
+!backend/tsconfig.json
+!backend/tsconfig.build.json
+!backend/src
