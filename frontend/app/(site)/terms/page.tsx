@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Legal } from '@/components/shell/legal';
+import { COMPANY, COMPANY_LINE } from '@/lib/company';
 
 export const metadata: Metadata = { title: "Terms of Service" };
 
@@ -53,8 +54,10 @@ export default function TermsPage() {
         [
           "8. Contact Us",
           [
-            "If you have any questions about these Terms, please contact us at:",
-            "Email: legal@workera.ai Address: Workera Inc., 123 Tech Street, San Francisco, CA 94105"
+            "Workera is run by the company below. If you have any questions about these Terms, please contact us:",
+            COMPANY_LINE,
+            `Email: ${COMPANY.email}`,
+            `Phone: ${COMPANY.phone}`
           ]
         ]
       ]}

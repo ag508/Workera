@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Legal } from '@/components/shell/legal';
+import { COMPANY, COMPANY_LINE } from '@/lib/company';
 
 export const metadata: Metadata = { title: "Privacy Policy" };
 
@@ -27,22 +28,32 @@ export default function PrivacyPage() {
           ]
         ],
         [
-          "4. Data Security",
+          "4. Google Calendar",
+          [
+            "A company that uses Workera can connect a Google account. Workera then creates, changes and removes the calendar events of the interviews it schedules, including their Google Meet links. When the account is connected, Workera reads the calendar's name to show which account it is. It does not use other events.",
+            "Google's access keys are stored encrypted, are used only for this purpose, and are deleted when the company disconnects Google in Workera's settings. We do not sell data received from Google, use it for advertising, or use it to train AI models.",
+            "Workera's use and transfer of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements."
+          ]
+        ],
+        [
+          "5. Data Security",
           [
             "We implement appropriate technical and organizational measures to protect your personal information against unauthorized access, alteration, disclosure, or destruction. This includes encryption, secure server infrastructure, and regular security assessments."
           ]
         ],
         [
-          "5. Your Rights",
+          "6. Your Rights",
           [
-            "You have the right to access, correct, or delete your personal information. You may also request data portability or object to certain processing activities. To exercise these rights, please contact us at privacy@workera.ai."
+            `You have the right to access, correct, or delete your personal information. You may also request data portability or object to certain processing activities. To exercise these rights, please contact us at ${COMPANY.email}.`
           ]
         ],
         [
-          "6. Contact Us",
+          "7. Contact Us",
           [
-            "If you have any questions about this Privacy Policy, please contact us at:",
-            "Email: privacy@workera.ai Address: Workera Inc., 123 Tech Street, San Francisco, CA 94105"
+            "Workera is run by the company below. If you have any questions about this Privacy Policy, please contact us:",
+            COMPANY_LINE,
+            `Email: ${COMPANY.email}`,
+            `Phone: ${COMPANY.phone}`
           ]
         ]
       ]}

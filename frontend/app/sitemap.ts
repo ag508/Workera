@@ -11,6 +11,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const companies = [...new Set(jobs.map((j) => j.company))];
   return [
     { url: origin },
+    { url: `${origin}/contact` },
     ...companies.map((c) => ({ url: `${origin}/careers/${encodeURIComponent(c)}` })),
     ...jobs.map((j) => ({ url: `${origin}/careers/${encodeURIComponent(j.company)}/jobs/${j.id}`, lastModified: j.changed })),
   ];

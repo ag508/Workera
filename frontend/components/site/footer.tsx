@@ -1,6 +1,7 @@
 import { ArrowUp } from 'lucide-react';
 import Link from 'next/link';
 import { Mark } from '@/components/brand/logo';
+import { COMPANY } from '@/lib/company';
 import { Play } from './play';
 import { after } from './scenes';
 
@@ -8,7 +9,7 @@ const LINKS = [
   ['Product', [['How it works', '/#how'], ['All features', '/#features'], ['Search by need', '/#search'], ['Analytics', '/#analytics'], ['Roles', '/#roles'], ['Data protection', '/#privacy']]],
   ['For candidates', [['What you can do', '/#candidates'], ['Follow my application', '/portal/login'], ['Create a candidate account', '/portal/register']]],
   ['For companies', [['Create a company account', '/register'], ['Sign in', '/login'], ['Set a new password', '/forgot-password'], ['Questions', '/#questions']]],
-  ['Legal', [['Privacy', '/privacy'], ['Terms', '/terms']]],
+  ['Workera', [['Contact us', '/contact'], ['Privacy', '/privacy'], ['Terms', '/terms']]],
 ] as const;
 
 // The logo's folds repeated across the page: down, up, down, up, and out through the arrow.
@@ -61,7 +62,7 @@ export function SiteFooter() {
           ))}
         </div>
         <div className="mt-14 flex flex-wrap items-center justify-between gap-4 border-t border-forest pt-6 text-mint">
-          <p>© {new Date().getFullYear()} Workera. Powered by Kauzway.</p>
+          <p>© {new Date().getFullYear()} {COMPANY.name}</p>
           <a href="#top" className="group flex items-center gap-2 font-semibold hover:text-white focus-visible:outline-mint">Back to top<ArrowUp className="size-4 transition-transform group-hover:-translate-y-1" aria-hidden /></a>
         </div>
       </div>

@@ -15,11 +15,20 @@ if [ ! -f .env ]; then
   exit 0
 fi
 
+if grep -q '^WORKERA_IMAGE=your-docker-name/' .env; then
+  echo "Fill in WORKERA_IMAGE in .env, then run this again."
+  exit 1
+fi
+
 # Looks for a new release every five minutes, and saves the database every night.
 jobs="*/5 * * * * $PWD/update.sh >> $PWD/update.log 2>&1
 17 3 * * * $PWD/backup.sh >> $PWD/update.log 2>&1"
 { crontab -l 2>/dev/null | grep -vF "$PWD/" || true; echo "$jobs"; } | crontab -
 
-docker compose pull --quiet
-docker compose up -d --wait
-docker compose ps
+docker compose up -d --wait db
+if ./update.sh; then
+  docker compose up -d
+  docker compose ps
+else
+  echo "The backend is not running yet. Before the first release that is normal: it starts by itself within five minutes of it."
+fi

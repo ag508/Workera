@@ -34,8 +34,8 @@ nano ~/workera/.env          # WORKERA_IMAGE, TUNNEL_TOKEN and the keys
 bash ~/workera/setup.sh      # starts everything, and turns on updates and nightly backups
 ```
 
-`setup.sh` needs a published image, so the first release comes before its second run. That release's website step
-waits 20 minutes for the server; if it gives up, use **Re-run failed jobs** on GitHub.
+Run it before the first release: the server looks every five minutes and starts the backend once the image is on Docker Hub.
+A release's website step waits 20 minutes for the server; if it gives up, use **Re-run failed jobs** on GitHub.
 
 - **Look:** `cd ~/workera && docker compose ps`, `docker compose logs -f api`, `cat update.log`
 - **After changing `.env`:** `docker compose up -d`
@@ -92,7 +92,8 @@ In the repository: **Settings > Secrets and variables > Actions**.
 | Variable | `AWS_REGION` | `ap-south-1` |
 | Variable | `AWS_ROLE_ARN` | the role below |
 
-Also create an environment named `production` (**Settings > Environments**) and limit it to tags like `v*`.
+Also create an environment named `production` (**Settings > Environments**) and limit it with a rule of type **Tag**, `v*`. A branch rule
+with the same name refuses every release.
 
 The workflow signs in to AWS without a stored key, with the role `workera-github-release`. Only jobs of this repository in the
 `production` environment can use it, and it can only deploy the app `workera`. Its address for `AWS_ROLE_ARN`:

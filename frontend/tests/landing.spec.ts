@@ -58,6 +58,20 @@ test.describe('on a phone, without motion', () => {
   });
 });
 
+test('the contact page is linked from the footer, and the legal pages name the same company', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('contentinfo').getByRole('link', { name: 'Contact us' }).click();
+  await expect(page.getByRole('heading', { name: 'Contact us', level: 1 })).toBeVisible();
+  const main = page.getByRole('main');
+  const mail = await main.getByRole('link', { name: /@/ }).getAttribute('href');
+  await expect(main.locator('a[href^="tel:"]')).toBeVisible();
+  for (const path of ['/privacy', '/terms']) {
+    await page.goto(path);
+    await expect(main).toContainText(mail!.replace('mailto:', ''));
+    await expect(main).not.toContainText('workera.ai');
+  }
+});
+
 test('the browser tab names the page, and the person or job that is open', async ({ page }) => {
   const { token, slug, name } = await company(page);
   const person = await api('/candidates', token, { firstName: 'Tara', lastName: 'Title', email: 'tara@example.com' });
@@ -65,6 +79,7 @@ test('the browser tab names the page, and the person or job that is open', async
   await api(`/jobs/${job.id}/post`, token, {}, 'PUT');
   const titles: [string, string][] = [
     ['/', 'Workera'],
+    ['/contact', 'Contact us | Workera'],
     ['/register', 'Create a company account | Workera'],
     ['/portal/login', 'Candidate sign in | Workera'],
     ['/nowhere', 'Page not found | Workera'],
