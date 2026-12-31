@@ -7,12 +7,13 @@ import { useEffect, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 import type { Tone } from '@/lib/labels';
 import { Button } from './button';
+import { PRODUCT } from '@/lib/company';
 
 /** Puts the name of what is open, such as a person or a job, on the browser tab. */
 function useTabTitle(name?: string) {
   useEffect(() => {
     if (!name) return;
-    const wanted = `${name} | Workera`;
+    const wanted = `${name} | ${PRODUCT}`;
     const apply = () => { if (document.title !== wanted) document.title = wanted; };
     apply();
     // Next.js may still write the general title of the page after this one.

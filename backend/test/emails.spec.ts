@@ -1,7 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import * as t from '../src/email/react-templates';
 import { readUnsubscribe, unsubscribeUrl } from '../src/email/unsubscribe';
-import { WorkeraEmailService } from '../src/email/workera-email.service';
+import { EmailService } from '../src/email/email.service';
 
 const news = { candidateName: 'Nora', jobTitle: 'Payroll <b>Lead</b>', companyName: 'Acme', message: 'News.', trackingUrl: 'https://x.test/a' };
 
@@ -34,7 +34,7 @@ describe('emails', () => {
   });
 
   describe('sent with Resend', () => {
-    const service = new WorkeraEmailService(new ConfigService({ RESEND_API_KEY: 're_x', RESEND_FROM: 'no@acme.test', RESEND_FROM_NAME: 'Workera' }), null);
+    const service = new EmailService(new ConfigService({ RESEND_API_KEY: 're_x', RESEND_FROM: 'no@acme.test', RESEND_FROM_NAME: 'Workeon' }), null);
     const send = jest.fn();
     (service as any).resend = { emails: { send } };
     const failed = (statusCode: number | null, name: string) => ({ data: null, error: { statusCode, name, message: 'x' } });
@@ -57,14 +57,14 @@ describe('emails', () => {
     });
 
     it('never reach made-up addresses', async () => {
-      expect((await service.sendOnce({ ...mail, to: 'demo@example.com' }, 'k')).success).toBe(true);
+      for (const to of ['demo@example.com', 'demo@workeon.example']) expect((await service.sendOnce({ ...mail, to }, 'k')).success).toBe(true);
       expect(send).not.toHaveBeenCalled();
     });
 
     it('name the company, which cannot change the address', async () => {
       send.mockResolvedValue({ data: { id: '1' }, error: null });
       await service.sendOnce({ ...mail, onBehalfOf: 'Acme" <ceo@bank.test>\r\nBcc: x' }, 'k');
-      expect(send.mock.calls[0][0].from).toBe('Acme ceo bank.test Bcc x via Workera <no@acme.test>');
+      expect(send.mock.calls[0][0].from).toBe('Acme ceo bank.test Bcc x via Workeon <no@acme.test>');
     });
   });
 });

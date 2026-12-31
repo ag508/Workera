@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Body, Button, Container, Head, Html, Img, Link, Preview, Section, Text } from '@react-email/components';
+import { PRODUCT } from '../../common/brand';
 
 /**
  * The parts every email is made of, in the colors of frontend/app/globals.css.
@@ -18,19 +19,19 @@ const COLOR = {
 };
 const FONT = "'Red Hat Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 
-/** Who an email comes from: the hiring company, or Workera itself. */
+/** Who an email comes from: the hiring company, or Workeon itself. */
 export interface Brand {
   name: string;
   logoUrl?: string | null;
 }
-export const WORKERA: Brand = { name: 'Workera' };
+export const PLATFORM: Brand = { name: PRODUCT };
 
 const site = () => process.env.FRONTEND_URL || 'http://localhost:3000';
 /** Nobody else can load pictures from a computer at home. */
 const isPublic = () => /^https:/.test(site()) && !/\/\/(localhost|127\.|192\.168\.|10\.)/.test(site());
 
 function Masthead({ brand }: { brand: Brand }) {
-  const own = brand === WORKERA;
+  const own = brand === PLATFORM;
   const logo = own ? isPublic() && `${site()}/email/mark.png` : brand.logoUrl;
   return (
     <table role="presentation" cellPadding={0} cellSpacing={0} border={0} style={{ marginBottom: 20 }}>
@@ -80,7 +81,7 @@ export function Sheet({ brand, preview, footnote, unsubscribeUrl, answerLine, ch
           <Section style={{ padding: '20px 4px 0' }}>
             {footnote && <Text style={small}>{footnote}</Text>}
             <Text style={small}>
-              {brand === WORKERA ? 'Workera, hiring in one place.' : `${brand.name} sent this email with Workera.`}{' '}
+              {brand === PLATFORM ? `${PRODUCT}, hiring in one place.` : `${brand.name} sent this email with ${PRODUCT}.`}{' '}
               <Link href={`${site()}/privacy`} style={quiet}>Privacy</Link>
               {unsubscribeUrl && <> <Link href={unsubscribeUrl} style={quiet}>Unsubscribe</Link></>}
             </Text>

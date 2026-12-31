@@ -45,6 +45,7 @@ import {
   SOURCES,
   TEAM,
 } from './demo-data';
+import { PRODUCT } from '../common/brand';
 
 const TENANT_ID = '11111111-1111-1111-1111-111111111111';
 const HOUR = 3600000;
@@ -101,7 +102,7 @@ export class DemoService implements OnApplicationBootstrap {
       return team;
     });
     await this.requests(team);
-    this.logger.log(`Demo company ready. Sign in as ${team.admin.email}, or as candidate demo@workera.ai`);
+    this.logger.log(`Demo company ready. Sign in as ${team.admin.email}, or as candidate demo@workeon.example`);
     return { success: true, message: 'Seeded successfully' };
   }
 
@@ -111,9 +112,9 @@ export class DemoService implements OnApplicationBootstrap {
     await manager.save(
       manager.create(Tenant, {
         id: TENANT_ID,
-        name: 'Workera Demo',
+        name: `${PRODUCT} Demo`,
         domain: 'demo',
-        settings: { brandName: 'Workera Demo', brandTagline: 'Work that matters, with people who care' },
+        settings: { brandName: `${PRODUCT} Demo`, brandTagline: 'Work that matters, with people who care' },
       }),
     );
     const env = process.env;
@@ -124,7 +125,7 @@ export class DemoService implements OnApplicationBootstrap {
       onboardingStep: OnboardingStep.COMPLETED,
       onboardingCompleted: true,
       onboardingCompletedAt: new Date(),
-      companyName: 'Workera Demo',
+      companyName: `${PRODUCT} Demo`,
       companySize: CompanySize.MEDIUM,
       industry: 'Technology',
     };
@@ -132,7 +133,7 @@ export class DemoService implements OnApplicationBootstrap {
       admin: await manager.save(
         manager.create(User, {
           ...onboarded,
-          email: env.DEMO_ADMIN_EMAIL || 'admin@workera.ai',
+          email: env.DEMO_ADMIN_EMAIL || 'admin@workeon.example',
           password: await bcrypt.hash(env.DEMO_ADMIN_PASSWORD || 'admin123', 10),
           firstName: env.DEMO_ADMIN_FIRST_NAME || 'Demo',
           lastName: env.DEMO_ADMIN_LAST_NAME || 'Admin',
@@ -154,7 +155,7 @@ export class DemoService implements OnApplicationBootstrap {
         }),
       );
     }
-    await createOrganizationDefaults(manager, TENANT_ID, 'Workera Demo', team.admin.id);
+    await createOrganizationDefaults(manager, TENANT_ID, `${PRODUCT} Demo`, team.admin.id);
     return team;
   }
 
@@ -164,7 +165,7 @@ export class DemoService implements OnApplicationBootstrap {
         manager.create(Job, {
           ...job,
           tenantId: TENANT_ID,
-          company: 'Workera Demo',
+          company: `${PRODUCT} Demo`,
           channels: job.status === JobStatus.POSTED ? ['linkedin', 'indeed'].slice(0, 1 + (i % 2)) : [],
           viewCount: job.status === JobStatus.POSTED ? 340 - i * 45 : 0,
           createdAt: ago(80 - i * 6),
@@ -302,7 +303,7 @@ export class DemoService implements OnApplicationBootstrap {
   private async portalAccount(manager: EntityManager, job: Job, team: Team) {
     const person = {
       tenantId: TENANT_ID,
-      email: 'demo@workera.ai',
+      email: 'demo@workeon.example',
       firstName: 'John',
       lastName: 'Doe',
       phone: '+1 555 0100',

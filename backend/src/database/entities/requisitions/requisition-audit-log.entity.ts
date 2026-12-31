@@ -68,7 +68,7 @@ export class RequisitionAuditLog {
   // USER & CONTEXT
   // ============================================================================
 
-  /** Empty when Workera acted on its own, such as an escalation. */
+  /** Empty when Workeon acted on its own, such as an escalation. */
   @Column({ name: 'changed_by', type: 'uuid', nullable: true })
   changedBy: string;
 

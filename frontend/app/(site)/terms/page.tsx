@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
 import { Legal } from '@/components/shell/legal';
-import { COMPANY, COMPANY_LINE } from '@/lib/company';
+import { COMPANY, COMPANY_LINE, PRODUCT } from '@/lib/company';
 
-export const metadata: Metadata = { title: "Terms of Service" };
+export const metadata: Metadata = { title: "Terms of Service", description: `The rules for using ${PRODUCT}.` };
 
 export default function TermsPage() {
   return (
@@ -12,13 +12,13 @@ export default function TermsPage() {
         [
           "1. Acceptance of Terms",
           [
-            "By accessing or using Workera's services, you agree to be bound by these Terms of Service. If you do not agree to these terms, please do not use our services."
+            `By accessing or using ${PRODUCT}'s services, you agree to be bound by these Terms of Service. If you do not agree to these terms, please do not use our services.`
           ]
         ],
         [
           "2. Description of Service",
           [
-            "Workera provides an AI-powered recruitment platform that connects employers with job seekers. Our services include job posting, candidate matching, resume parsing, and applicant tracking."
+            `${PRODUCT} provides an AI-powered recruitment platform that connects employers with job seekers. Our services include job posting, candidate matching, resume parsing, and applicant tracking.`
           ]
         ],
         [
@@ -36,13 +36,13 @@ export default function TermsPage() {
         [
           "5. Intellectual Property",
           [
-            "All content and materials on Workera, including text, graphics, logos, and software, are the property of Workera or its licensors and are protected by intellectual property laws."
+            `All content and materials on ${PRODUCT}, including text, graphics, logos, and software, are the property of ${PRODUCT} or its licensors and are protected by intellectual property laws.`
           ]
         ],
         [
           "6. Limitation of Liability",
           [
-            "Workera shall not be liable for any indirect, incidental, special, consequential, or punitive damages arising out of or relating to your use of our services. Our total liability shall not exceed the amount you paid for our services in the past twelve months."
+            `${PRODUCT} shall not be liable for any indirect, incidental, special, consequential, or punitive damages arising out of or relating to your use of our services. Our total liability shall not exceed the amount you paid for our services in the past twelve months.`
           ]
         ],
         [
@@ -54,7 +54,7 @@ export default function TermsPage() {
         [
           "8. Contact Us",
           [
-            "Workera is run by the company below. If you have any questions about these Terms, please contact us:",
+            `${PRODUCT} is run by the company below. If you have any questions about these Terms, please contact us:`,
             COMPANY_LINE,
             `Email: ${COMPANY.email}`,
             `Phone: ${COMPANY.phone}`

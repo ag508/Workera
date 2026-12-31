@@ -7,7 +7,7 @@ import { User, UserRole } from '../database/entities/user.entity';
 import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
 import { SchedulerService } from '../scheduler/scheduler.service';
 import { readUnsubscribe } from './unsubscribe';
-import { SendEmailOptions, WorkeraEmailService } from './workera-email.service';
+import { SendEmailOptions, EmailService } from './email.service';
 
 const EVERY_MINUTES = 0.25;
 
@@ -18,7 +18,7 @@ export class EmailRetryService implements OnModuleInit {
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly email: WorkeraEmailService,
+    private readonly email: EmailService,
     private readonly bell: InAppNotificationsService,
     private readonly scheduler: SchedulerService,
   ) {}

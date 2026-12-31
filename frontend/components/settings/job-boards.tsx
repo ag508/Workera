@@ -11,13 +11,14 @@ import { team } from '@/lib/api/team';
 import type { JobBoard } from '@/lib/api/types';
 import { formatAgo } from '@/lib/format';
 import { useAction } from '@/lib/query';
+import { PRODUCT } from '@/lib/company';
 
 const names = new Intl.DisplayNames(['en'], { type: 'region' });
 const COUNTRIES = 'AE AT AU BD BE BR CA CH CN CZ DE DK EG ES FI FR GB GH GR HK HU ID IE IL IN IT JP KE KR LK MX MY NG NL NO NP NZ PH PK PL PT RO SA SE SG TH TR UA US VN ZA'
   .split(' ').map((value) => ({ value, label: names.of(value) || value })).sort((a, b) => a.label.localeCompare(b.label));
 
 const GROUPS: { title: string; note: string; has: (b: JobBoard) => boolean }[] = [
-  { title: 'Posts right away', note: 'Workera posts, changes and closes the job there by itself.', has: (b) => b.via === 'api' || b.via === 'page' },
+  { title: 'Posts right away', note: `${PRODUCT} posts, changes and closes the job there by itself.`, has: (b) => b.via === 'api' || b.via === 'page' },
   { title: 'Reads your jobs by itself', note: 'These boards fetch a list of your jobs a few times a day. Switch one on, register the address you get there once, and every job you choose appears and disappears by itself.', has: (b) => b.via === 'feed' && b.needs === 'registration' },
   { title: 'Needs their approval first', note: 'These boards decide themselves whom they accept. Switch one on to get the address they ask for, and apply with it. Jobs appear there only after they agree.', has: (b) => b.needs === 'approval' },
   { title: 'Posted by hand, applications collected', note: 'These boards let no other software post without their own contract. Post the job there and send its applications to the mailbox below.', has: (b) => b.via === 'hand' },
@@ -41,7 +42,7 @@ export function JobBoards() {
     <Load query={query} rows={6}>
       {(data) => (
         <div className="grid max-w-3xl gap-12">
-          {!data.reachable && <Notice tone="warning">This Workera runs on a private address. The mailbox works, but links to your jobs open only on this computer, and job boards can read your jobs only once Workera is on the internet.</Notice>}
+          {!data.reachable && <Notice tone="warning">This {PRODUCT} runs on a private address. The mailbox works, but links to your jobs open only on this computer, and job boards can read your jobs only once {PRODUCT} is on the internet.</Notice>}
           {GROUPS.map((g) => (
             <Section key={g.title} title={g.title} note={g.note}>
               <ul className="divide-y divide-line border-y border-line">
@@ -105,7 +106,7 @@ function Mailbox() {
   const check = useAction(team.boards.checkMailbox, { done: (m) => (m?.error ? undefined : 'Mailbox read') });
   const disconnect = useAction(team.boards.disconnectMailbox, { done: 'Mailbox disconnected' });
   return (
-    <Section title="Applications and answers by email" note="Workera reads this mailbox every five minutes. Applications that job boards such as Naukri send there become applicants, and answers to your emails appear in the inbox. Candidates then see this address when they answer. Use a separate mailbox if you can. Workera changes nothing in it.">
+    <Section title="Applications and answers by email" note={`${PRODUCT} reads this mailbox every five minutes. Applications that job boards such as Naukri send there become applicants, and answers to your emails appear in the inbox. Candidates then see this address when they answer. Use a separate mailbox if you can. ${PRODUCT} changes nothing in it.`}>
       <div className="flex flex-wrap items-center justify-between gap-4 border-y border-line py-5">
         <div className="min-w-0 max-w-md">
           <p className="flex items-center gap-2.5 font-semibold">{query.data?.user || 'No mailbox'}<Status tone={query.data ? (query.data.error ? 'bad' : 'active') : 'neutral'}>{query.data ? (query.data.error ? 'Problem' : 'Connected') : 'Not connected'}</Status></p>

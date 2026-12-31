@@ -23,7 +23,7 @@ test('a company goes from registration to a signed offer', async ({ page, browse
     await page.getByLabel('Choose a password').fill(PASSWORD);
     await page.getByRole('button', { name: 'Create account' }).click();
     await page.getByRole('button', { name: 'Continue' }).click();
-    await page.getByRole('button', { name: 'Open Workera' }).click();
+    await page.getByRole('button', { name: 'Open Workeon' }).click();
     await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening), Ada/ })).toBeVisible();
     await expect(page.getByText('Start with a job')).toBeVisible();
   });

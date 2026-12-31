@@ -20,7 +20,7 @@ async function load(params: Props['params']) {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { company, job } = await load(params);
-  return { title: { absolute: `${job.title} at ${company.name}` }, description: job.description.replace(/\s+/g, ' ').slice(0, 160) };
+  return { title: { absolute: `${job.title} at ${company.name}` }, description: job.description.replace(/\s+/g, ' ').slice(0, 160), openGraph: { type: 'website', siteName: company.name, url: './' } };
 }
 
 const SCHEMA_TYPE = { full_time: 'FULL_TIME', part_time: 'PART_TIME', contract: 'CONTRACTOR', intern: 'INTERN', temporary: 'TEMPORARY' };

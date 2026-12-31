@@ -1,4 +1,10 @@
-/** Who runs Workera. The contact page, the legal pages and the footer all use this. */
+/** The product's name wherever people read it. The backend has its own in backend/src/common/brand.ts. */
+export const PRODUCT = 'Workeon';
+
+/** The public address, for search engines and shared links. */
+export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
+
+/** Who runs it. The contact page, the legal pages and the footer all use this. */
 export const COMPANY = {
   name: 'Kauzway Technologies Pvt Ltd',
   email: 'info@kauzway.com',

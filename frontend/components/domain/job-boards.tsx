@@ -12,6 +12,7 @@ import type { Job, JobOnBoard, WaitingApplication } from '@/lib/api/types';
 import { formatAgo, plural } from '@/lib/format';
 import { useAction } from '@/lib/query';
 import { useCan } from '@/lib/session';
+import { PRODUCT } from '@/lib/company';
 
 /** Asks where a job should go. Without connected boards there is nothing to ask. */
 export function PublishButton({ job }: { job: Job }) {
@@ -46,7 +47,7 @@ const onThisComputer = () => /^(localhost|127\.|192\.168\.|10\.)/.test(location.
 function state(b: JobOnBoard) {
   if (b.status === 'live') return { tone: 'active' as const, label: 'Posted', note: b.updatedAt && `Sent ${formatAgo(b.updatedAt)}` };
   if (b.status === 'listed') {
-    if (b.via === 'page' && onThisComputer()) return { tone: 'warning' as const, label: 'Waiting', note: 'Google can find it only once Workera is on the internet.' };
+    if (b.via === 'page' && onThisComputer()) return { tone: 'warning' as const, label: 'Waiting', note: `Google can find it only once ${PRODUCT} is on the internet.` };
     if (b.via === 'page') return { tone: 'active' as const, label: 'Ready for Google', note: 'Google finds it on your careers page, usually within some days.' };
     return { tone: 'warning' as const, label: 'In the feed', note: b.openedAt ? `The feed was last opened ${formatAgo(b.openedAt)}.` : `${b.name} has not opened the feed yet.` };
   }

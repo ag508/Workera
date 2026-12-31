@@ -14,8 +14,8 @@ export const codeFor = (email: string) => fromLog(`Code for ${email} `, /: (\d{6
 export const invitationFor = (email: string) => fromLog(`Invitation for ${email}: `, /(\/invitation#[\w=&%.+-]+)/);
 
 async function fromLog(line: string, pattern: RegExp): Promise<string> {
-  const log = process.env.WORKERA_LOG;
-  if (!log) throw new Error('Set WORKERA_LOG to the file with the output of the development backend');
+  const log = process.env.WORKEON_LOG;
+  if (!log) throw new Error('Set WORKEON_LOG to the file with the output of the development backend');
   let found: string | undefined;
   await expect
     .poll(() => {
@@ -47,7 +47,7 @@ export async function company(page: Page) {
     email, firstName: 'Ada', lastName: 'Admin', companyName: `Company ${id}`, password: PASSWORD, otpCode: await codeFor(email),
   });
   await api('/users/onboarding/complete', token, {});
-  await page.addInitScript((t) => localStorage.setItem('workera.team', t), token);
+  await page.addInitScript((t) => localStorage.setItem('workeon.team', t), token);
   const { slug, name } = await api('/company', token);
   return { id, email, token, slug, name };
 }

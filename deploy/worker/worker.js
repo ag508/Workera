@@ -10,7 +10,7 @@ export default {
       return await env.API.fetch(inside);
     } catch (error) {
       console.error(error);
-      return Response.json({ statusCode: 503, message: 'Workera cannot be reached right now.' }, { status: 503 });
+      return Response.json({ statusCode: 503, message: 'The service cannot be reached right now.' }, { status: 503 });
     }
   },
 };

@@ -5,6 +5,7 @@ import { useState, type ReactNode } from 'react';
 import { Status, Tabs, Tags } from '@/components/ui/display';
 import { cn } from '@/lib/cn';
 import { after, Sheet, Tick } from './scenes';
+import { PRODUCT } from '@/lib/company';
 
 function BudgetScene() {
   const centers = [['Design', 24, 38], ['Engineering', 52, 21], ['Sales', 35, 0]] as const;
@@ -133,7 +134,7 @@ const AREAS: { value: string; label: string; scene: ReactNode; features: [string
     ['Email campaigns', 'Tell past candidates about a new role, each addressed by name.'],
     ['The right audience', 'Choose people by their skills and see who will get it before you send.'],
     ['Scheduling', 'Send now or later. Pause and continue while it runs.'],
-    ['Unsubscribe built in', 'Every campaign has the link, and Workera respects it from then on.'],
+    ['Unsubscribe built in', `Every campaign has the link, and ${PRODUCT} respects it from then on.`],
     ['Notifications', 'Approvals, messages, interviews and applications show up as they happen.'],
   ] },
   { value: 'team', label: 'Team and setup', scene: <TeamScene />, features: [

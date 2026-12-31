@@ -58,7 +58,7 @@ export function useSignOut(audience: Audience, to: string) {
 }
 
 /** The careers site a candidate last visited; accounts belong to one company. */
-const COMPANY = 'workera.company';
+const COMPANY = 'workeon.company';
 export const lastCompany = {
   get: () => (typeof window === 'undefined' ? null : localStorage.getItem(COMPANY)),
   set: (slug: string) => localStorage.setItem(COMPANY, slug),

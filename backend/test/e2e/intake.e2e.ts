@@ -2,7 +2,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { simpleParser } from 'mailparser';
 import { createTransport } from 'nodemailer';
-import { WorkeraEmailService } from '../../src/email/workera-email.service';
+import { EmailService } from '../../src/email/email.service';
 import { JobBoardSettingsService } from '../../src/job-boards/settings.service';
 import { MailboxService } from '../../src/job-boards/mailbox.service';
 import { bearer, Harness, startHarness } from './harness';
@@ -37,7 +37,7 @@ describe('intake', () => {
     owner = await h.registerCompany('Acme', 'owner@acme.test');
     cora = await h.registerCandidate(owner.user.tenantId, 'cora@mail.test');
     await call('post', '/candidates', { email: 'cora@mail.test', firstName: 'Cora', lastName: 'Cole' }).expect(201);
-    jest.spyOn(h.app.get(WorkeraEmailService), 'sendEmail').mockImplementation(async (mail: any) => {
+    jest.spyOn(h.app.get(EmailService), 'sendEmail').mockImplementation(async (mail: any) => {
       sent.push(mail);
       return { success: true };
     });
@@ -56,13 +56,13 @@ describe('intake', () => {
 
     it('join their conversation once, without the quoted email', async () => {
       const { id, mail } = await write();
-      expect(mail).toMatchObject({ replyTo: BOX, reference: `workera.t.${id}` });
+      expect(mail).toMatchObject({ replyTo: BOX, reference: `workeon.t.${id}` });
       expect(mail.html).toContain('Please write your answer above this line');
       sent = [];
       const answer = () =>
         arrive(
-          { From: 'Cora Cole <Cora@Mail.test>', Subject: 'Re: New message from Owner, Acme', References: `<${mail.reference}.0@workera>` },
-          'Yes, from the 1st.\r\n\r\nOn Tue, 29 Dec 2026 Workera <no@acme.test> wrote:\r\n> Can you start in March?',
+          { From: 'Cora Cole <Cora@Mail.test>', Subject: 'Re: New message from Owner, Acme', References: `<${mail.reference}.0@workeon>` },
+          'Yes, from the 1st.\r\n\r\nOn Tue, 29 Dec 2026 Workeon <no@acme.test> wrote:\r\n> Can you start in March?',
           '<same@mail.test>',
         );
       await answer();
@@ -71,16 +71,16 @@ describe('intake', () => {
       expect(thread).toMatchObject({ id, unread: true });
       expect(thread.replies.map((r: any) => [r.senderEmail, r.content])).toEqual([['cora@mail.test', 'Yes, from the 1st.']]);
       expect(JSON.stringify(thread)).not.toContain('emailId');
-      expect(sent.map((m) => [m.to, m.reference])).toEqual([['owner@acme.test', `workera.t.${id}`]]);
+      expect(sent.map((m) => [m.to, m.reference])).toEqual([['owner@acme.test', `workeon.t.${id}`]]);
 
       // The teammate may answer by email too.
-      await arrive({ From: 'owner@acme.test', Subject: 'Re: x', 'In-Reply-To': `<workera.t.${id}.17.ab@acme.test>` }, 'Great, see you then.');
+      await arrive({ From: 'owner@acme.test', Subject: 'Re: x', 'In-Reply-To': `<workeon.t.${id}.17.ab@acme.test>` }, 'Great, see you then.');
       const theirs = (await call('get', '/integrations/candidate/messages', undefined, cora.token).expect(200)).body.data[0];
       expect(theirs.replies.at(-1)).toMatchObject({ senderEmail: 'owner@acme.test', content: 'Great, see you then.' });
     });
 
     it('to other emails start one conversation with the teammate', async () => {
-      const to = { From: 'cora@mail.test', References: `<workera.u.${owner.user.id}.17.ab@acme.test>` };
+      const to = { From: 'cora@mail.test', References: `<workeon.u.${owner.user.id}.17.ab@acme.test>` };
       await arrive({ ...to, Subject: 'Re: Interview: Engineer at Acme' }, 'Can we do Friday?');
       await arrive({ ...to, Subject: 'AW: Re: Interview: Engineer at Acme' }, 'Or Monday.');
       const threads = (await inbox()).filter((m: any) => m.subject === 'Interview: Engineer at Acme');
@@ -95,8 +95,8 @@ describe('intake', () => {
         from: 'cora@mail.test',
         to: BOX,
         subject: 'Re: Papers',
-        references: `<workera.t.${id}.0@workera>`,
-        html: '<div>Here is my certificate.</div><div>On Tue, Dec 29, 2026 at 7:30 PM Workera &lt;<a href="mailto:x@y.test">x@y.test</a>&gt; wrote:</div><blockquote><html><head><title>t</title></head><body><p>Hi</p></body></html></blockquote>',
+        references: `<workeon.t.${id}.0@workeon>`,
+        html: '<div>Here is my certificate.</div><div>On Tue, Dec 29, 2026 at 7:30 PM Workeon &lt;<a href="mailto:x@y.test">x@y.test</a>&gt; wrote:</div><blockquote><html><head><title>t</title></head><body><p>Hi</p></body></html></blockquote>',
         attachments: [{ filename: 'certificate.pdf', content: 'x' }],
       });
       await h.app.get(MailboxService).take(owner.user.tenantId, await simpleParser(raw.message as Buffer), [], 'html', BOX);
@@ -129,12 +129,12 @@ describe('intake', () => {
 
     it('from unknown addresses are only announced; automatic ones and strangers are ignored', async () => {
       const { id } = await write('Strict');
-      const about = { Subject: 'Re: x', References: `<workera.t.${id}.0@workera>` };
+      const about = { Subject: 'Re: x', References: `<workeon.t.${id}.0@workeon>` };
       await arrive({ ...about, From: 'cora.private@mail.test' }, 'It is me, from home.');
       await arrive({ ...about, From: 'cora@mail.test', 'Auto-Submitted': 'auto-replied' }, 'I am on holiday.');
-      await arrive({ ...about, From: 'cora@mail.test', 'X-Mailer': 'Workera/1.0' }, 'Our own email.');
+      await arrive({ ...about, From: 'cora@mail.test', 'X-Mailer': 'Workeon/1.0' }, 'Our own email.');
       await arrive({ From: 'cora@mail.test', Subject: 'Re: Strict' }, 'No reference.');
-      await arrive({ From: 'cora@mail.test', Subject: 'x', References: '<workera.t.00000000-0000-4000-8000-000000000000.0@workera>' }, 'Lost.');
+      await arrive({ From: 'cora@mail.test', Subject: 'x', References: '<workeon.t.00000000-0000-4000-8000-000000000000.0@workeon>' }, 'Lost.');
       expect((await inbox()).find((m: any) => m.id === id).replies).toEqual([]);
       const { body } = await call('get', '/notifications').expect(200);
       expect(JSON.stringify(body)).toContain('Answer from an unknown address: cora.private@mail.test');
@@ -144,7 +144,7 @@ describe('intake', () => {
     it('never reach another company', async () => {
       const { id } = await write('Ours');
       const other = await h.registerCompany('Globex', 'owner@globex.test');
-      const mail = await simpleParser(`From: cora@mail.test\r\nMessage-ID: <z@z>\r\nReferences: <workera.t.${id}.0@workera>\r\n\r\nHello`);
+      const mail = await simpleParser(`From: cora@mail.test\r\nMessage-ID: <z@z>\r\nReferences: <workeon.t.${id}.0@workeon>\r\n\r\nHello`);
       await h.app.get(MailboxService).take(other.user.tenantId, mail, [], 'z', BOX);
       expect((await inbox()).find((m: any) => m.id === id).replies).toEqual([]);
       expect(await inbox(other.token)).toEqual([]);

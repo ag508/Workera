@@ -19,12 +19,13 @@ import { Interview, InterviewStatus } from '../database/entities/interview.entit
 import { Job, JobStatus } from '../database/entities/job.entity';
 import { Resume } from '../database/entities/resume.entity';
 import { Tenant } from '../database/entities/tenant.entity';
-import { WorkeraEmailService } from '../email/workera-email.service';
+import { EmailService } from '../email/email.service';
 import { FilesService, ResumeUploadDto } from '../files/files.service';
 import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
 import { HeadcountService } from '../requisitions/headcount.service';
 import { ListApplicationsDto, SendOfferDto } from './applications.dto';
 import { ResumeIntakeService } from './resume-intake.service';
+import { PRODUCT } from '../common/brand';
 
 export interface ApplyInput {
   job: Job;
@@ -83,7 +84,7 @@ export class ApplicationsService {
     private readonly files: FilesService,
     private readonly intake: ResumeIntakeService,
     private readonly parser: AIResumeParserService,
-    private readonly email: WorkeraEmailService,
+    private readonly email: EmailService,
     private readonly bell: InAppNotificationsService,
     private readonly activity: ActivityFeedService,
     private readonly headcount: HeadcountService,
@@ -509,7 +510,7 @@ export class ApplicationsService {
   async companyName(job: Pick<Job, 'company' | 'tenantId'>): Promise<string> {
     if (job.company) return job.company;
     const tenant = await this.dataSource.manager.findOneBy(Tenant, { id: job.tenantId });
-    return tenant?.name || 'Workera';
+    return tenant?.name || PRODUCT;
   }
 
   /** The candidate's applications at this company; asks to sign in first when needed. */

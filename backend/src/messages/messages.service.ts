@@ -8,8 +8,9 @@ import { Message } from '../database/entities/message.entity';
 import { NotificationType } from '../database/entities/notification.entity';
 import { Tenant } from '../database/entities/tenant.entity';
 import { User } from '../database/entities/user.entity';
-import { WorkeraEmailService } from '../email/workera-email.service';
+import { EmailService } from '../email/email.service';
 import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
+import { PRODUCT } from '../common/brand';
 
 export interface NewMessage {
   to: string;
@@ -58,7 +59,7 @@ export class MessagesService {
   constructor(
     @InjectRepository(Message) private readonly messages: Repository<Message>,
     private readonly bell: InAppNotificationsService,
-    private readonly email: WorkeraEmailService,
+    private readonly email: EmailService,
   ) {}
 
   async sendMessage(from: AuthUser, dto: NewMessage): Promise<Message> {
@@ -275,7 +276,7 @@ export class MessagesService {
         const { success } = await this.email.sendNewMessageNotification(recipient.email, {
           recipientName: recipient.name || 'there',
           senderName: sender.name,
-          companyName: tenant?.name || 'Workera',
+          companyName: tenant?.name || PRODUCT,
           messagePreview: message.preview,
           messageUrl: `${base}${recipient.userId ? '/dashboard/inbox' : `/portal/messages?company=${encodeURIComponent(tenant?.domain || '')}`}`,
         }, { tenantId, email: sender.email, threadId: root?.id || message.id });

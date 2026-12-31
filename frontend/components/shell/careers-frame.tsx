@@ -16,7 +16,7 @@ export function CompanyName({ company }: { company: Pick<Company, 'name' | 'logo
   );
 }
 
-/** The company comes first on its own careers pages; Workera signs at the bottom. */
+/** The company comes first on its own careers pages; Workeon signs at the bottom. */
 export function CareersFrame({ company, children }: { company: Company; children: ReactNode }) {
   return (
     <div className="flex min-h-dvh flex-col">

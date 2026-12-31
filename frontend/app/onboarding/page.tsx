@@ -10,6 +10,7 @@ import { request } from '@/lib/api/client';
 import { team } from '@/lib/api/team';
 import { useAction } from '@/lib/query';
 import { useMe, useSignedIn } from '@/lib/session';
+import { PRODUCT } from '@/lib/company';
 
 const put = (path: string, body: object) => request(`/users/onboarding/${path}`, { as: 'team', method: 'PUT', body });
 
@@ -55,7 +56,7 @@ function Steps() {
             <EntryTitle title="About your company">The name appears on your careers page and in emails to candidates.</EntryTitle>
             <Form
               key="company"
-              submit="Open Workera"
+              submit={`Open ${PRODUCT}`}
               aside={<Button look="quiet" onClick={() => setStep('you')}>Back</Button>}
               onSubmit={async (values) => {
                 await put('company', Object.fromEntries(Object.entries(values).filter(([, v]) => v)));

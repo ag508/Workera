@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import { cn } from '@/lib/cn';
+import { PRODUCT } from '@/lib/company';
 
 /** The folded ribbon from the brand assets, redrawn as four strokes. */
 export const STROKES = {
@@ -35,7 +36,7 @@ export function Logo({ className }: { className?: string }) {
   return (
     <span className={cn('inline-flex items-end gap-1.5', className)}>
       <Mark />
-      <span className="font-display text-[1.32rem] leading-[1.18] font-bold tracking-[-0.02em] text-stone">Workera</span>
+      <span className="font-display text-[1.32rem] leading-[1.18] font-bold tracking-[-0.02em] text-stone">{PRODUCT}</span>
     </span>
   );
 }

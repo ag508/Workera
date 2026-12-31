@@ -88,7 +88,7 @@ export class GoogleCalendarService {
       ...(withMeet && {
         conferenceData: {
           createRequest: {
-            requestId: `workera-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+            requestId: `workeon-${Date.now()}-${Math.random().toString(36).slice(2)}`,
             conferenceSolutionKey: { type: 'hangoutsMeet' },
           },
         },
@@ -125,7 +125,7 @@ export class GoogleCalendarService {
     return axios.request({
       method,
       url: id ? `${EVENTS_URL}/${encodeURIComponent(id)}` : EVENTS_URL,
-      // Workera writes to the candidate itself; Google should not send a second invitation.
+      // Workeon writes to the candidate itself; Google should not send a second invitation.
       params: { conferenceDataVersion: 1, sendUpdates: 'none' },
       headers: { Authorization: `Bearer ${await this.accessToken(tenantId)}` },
       data,

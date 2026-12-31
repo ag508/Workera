@@ -1,5 +1,5 @@
 import { CampaignsService } from '../../src/campaigns/campaigns.service';
-import { WorkeraEmailService } from '../../src/email/workera-email.service';
+import { EmailService } from '../../src/email/email.service';
 import { InterviewsService } from '../../src/interviews/interviews.service';
 import { bearer, Harness, PASSWORD, startHarness } from './harness';
 
@@ -34,11 +34,11 @@ describe('repairs', () => {
     job = (await call('post', '/jobs', { title: 'Engineer', description: 'Build.', skills: ['React'] }).expect(201)).body.data;
     await call('put', `/jobs/${job.id}/post`).expect(200);
     cora = await h.registerCandidate(owner.user.tenantId, 'cora@mail.test');
-    jest.spyOn(h.app.get(WorkeraEmailService), 'sendEmail').mockImplementation(async (mail: any) => {
+    jest.spyOn(h.app.get(EmailService), 'sendEmail').mockImplementation(async (mail: any) => {
       sent.push(mail);
       return { success: true };
     });
-    jest.spyOn(h.app.get(WorkeraEmailService), 'isReady').mockReturnValue(true);
+    jest.spyOn(h.app.get(EmailService), 'isReady').mockReturnValue(true);
   }, 60000);
   beforeEach(() => (sent = []));
   afterAll(() => h?.close());
@@ -84,7 +84,7 @@ describe('repairs', () => {
     expect(offer.html).toContain('Answer by');
     expect(offer.replyTo).toBe('owner@acme.test');
     for (const { html } of [news, offer]) {
-      expect(html).not.toMatch(/undefined|\{\{|workera\.ai|href=""/);
+      expect(html).not.toMatch(/undefined|\{\{|workera|href=""/);
       expect(html).toContain('/portal/applications?company=acme');
       expect(html).toContain('http://localhost:3000/privacy');
     }

@@ -1,11 +1,11 @@
 import { Mail, MapPin, Phone } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { COMPANY } from '@/lib/company';
+import { COMPANY, PRODUCT } from '@/lib/company';
 
 export const metadata: Metadata = {
   title: 'Contact us',
-  description: `Write to, call or visit ${COMPANY.name}, the company behind Workera.`,
+  description: `Write to, call or visit ${COMPANY.name}, the company behind ${PRODUCT}.`,
 };
 
 const LINK = 'font-semibold text-ink underline decoration-green decoration-2 underline-offset-4 hover:decoration-4';
@@ -15,7 +15,7 @@ export default function ContactPage() {
   return (
     <div className="mx-auto max-w-6xl px-5 pt-12 pb-20 sm:px-8 lg:pt-16">
       <h1 className="text-3xl font-extrabold tracking-[-0.02em] sm:text-4xl">Contact us</h1>
-      <p className="mt-4 max-w-[60ch] text-lg text-slate">Workera is made and run by {COMPANY.name}. Write or call us about the product, your company account or your data.</p>
+      <p className="mt-4 max-w-[60ch] text-lg text-slate">{PRODUCT} is made and run by {COMPANY.name}. Write or call us about the product, your company account or your data.</p>
 
       <div className="mt-12 grid gap-12 lg:grid-cols-[1.2fr_1fr] lg:gap-16">
         <dl className="grid content-start gap-9">

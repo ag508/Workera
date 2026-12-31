@@ -68,8 +68,27 @@ test('the contact page is linked from the footer, and the legal pages name the s
   for (const path of ['/privacy', '/terms']) {
     await page.goto(path);
     await expect(main).toContainText(mail!.replace('mailto:', ''));
-    await expect(main).not.toContainText('workera.ai');
+    await expect(main).not.toContainText(/workera|\.ai\b/i);
   }
+});
+
+test('search engines get one address, one name and a picture for each page', async ({ page, request }) => {
+  const { token, slug, name } = await company(page);
+  const job = await api('/jobs', token, { title: 'Found Once', description: 'Is found once.' });
+  await api(`/jobs/${job.id}/post`, token, {}, 'PUT');
+  const jobPath = `/careers/${slug}/jobs/${job.id}`;
+  for (const [path, own, site] of [['/', '/', 'Workeon'], ['/contact?a=b', '/contact', 'Workeon'], [`${jobPath}?source=naukri`, jobPath, name]]) {
+    await page.goto(path);
+    const canonical = new URL((await page.locator('link[rel="canonical"]').getAttribute('href'))!);
+    expect(canonical.pathname + canonical.search).toBe(own);
+    await expect(page.locator('meta[property="og:site_name"]')).toHaveAttribute('content', site);
+  }
+  await page.goto('/');
+  const picture = new URL((await page.locator('meta[property="og:image"]').getAttribute('content'))!);
+  expect((await request.get(picture.pathname)).headers()['content-type']).toBe('image/png');
+  const schema = JSON.parse((await page.locator('script[type="application/ld+json"]').textContent())!);
+  expect(schema['@graph'].map((s: { name: string }) => s.name)).toEqual(['Kauzway Technologies Pvt Ltd', 'Workeon', 'Workeon']);
+  expect(await (await request.get('/sitemap.xml')).text()).toContain(jobPath);
 });
 
 test('the browser tab names the page, and the person or job that is open', async ({ page }) => {
@@ -78,18 +97,18 @@ test('the browser tab names the page, and the person or job that is open', async
   const job = await api('/jobs', token, { title: 'Tab Tester', description: 'Reads tabs.' });
   await api(`/jobs/${job.id}/post`, token, {}, 'PUT');
   const titles: [string, string][] = [
-    ['/', 'Workera'],
-    ['/contact', 'Contact us | Workera'],
-    ['/register', 'Create a company account | Workera'],
-    ['/portal/login', 'Candidate sign in | Workera'],
-    ['/nowhere', 'Page not found | Workera'],
+    ['/', 'Workeon | Hiring and applicant tracking software'],
+    ['/contact', 'Contact us | Workeon'],
+    ['/register', 'Create a company account | Workeon'],
+    ['/portal/login', 'Candidate sign in | Workeon'],
+    ['/nowhere', 'Page not found | Workeon'],
     [`/careers/${slug}`, `Jobs at ${name}`],
     [`/careers/${slug}/jobs/${job.id}`, `Tab Tester at ${name}`],
     [`/careers/${slug}/jobs/${job.id}/apply`, `Apply: Tab Tester at ${name}`],
-    ['/dashboard', 'Dashboard | Workera'],
-    ['/dashboard/requisitions/budget', 'Hiring budget | Workera'],
-    [`/dashboard/jobs/${job.id}`, 'Tab Tester | Workera'],
-    [`/dashboard/candidates/${person.id}`, 'Tara Title | Workera'],
+    ['/dashboard', 'Dashboard | Workeon'],
+    ['/dashboard/requisitions/budget', 'Hiring budget | Workeon'],
+    [`/dashboard/jobs/${job.id}`, 'Tab Tester | Workeon'],
+    [`/dashboard/candidates/${person.id}`, 'Tara Title | Workeon'],
   ];
   for (const [path, title] of titles) {
     await page.goto(path);
@@ -97,7 +116,7 @@ test('the browser tab names the page, and the person or job that is open', async
   }
   // Also while moving around without loading the page again
   await page.getByRole('link', { name: 'Interviews', exact: true }).click();
-  await expect(page).toHaveTitle('Interviews | Workera');
+  await expect(page).toHaveTitle('Interviews | Workeon');
   await page.goBack();
-  await expect(page).toHaveTitle('Tara Title | Workera');
+  await expect(page).toHaveTitle('Tara Title | Workeon');
 });

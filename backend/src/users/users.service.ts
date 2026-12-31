@@ -16,7 +16,7 @@ import { OnboardingStep, User, UserRole } from '../database/entities/user.entity
 import { Tenant } from '../database/entities/tenant.entity';
 import { OTPService } from '../email/otp.service';
 import { createOrganizationDefaults } from '../organization/organization.defaults';
-import { WorkeraEmailService } from '../email/workera-email.service';
+import { EmailService } from '../email/email.service';
 import {
   AcceptInvitationDto,
   ChangePasswordDto,
@@ -29,6 +29,7 @@ import {
   UpdateProfileDto,
   VerifyOTPDto,
 } from './users.dto';
+import { PRODUCT } from '../common/brand';
 
 export type SafeUser = Omit<User, 'password'>;
 
@@ -57,7 +58,7 @@ export class UsersService {
     private userRepository: Repository<User>,
     private jwtService: JwtService,
     private otpService: OTPService,
-    private emailService: WorkeraEmailService,
+    private emailService: EmailService,
   ) {}
 
   // ---- Sign in, sign up, reset ------------------------------------------------
@@ -291,7 +292,7 @@ export class UsersService {
   /** The invitee chooses a password through a link; a code by email works as well, any time. */
   async invite({ tenantId, userId }: AuthUser, dto: InviteUserDto): Promise<SafeUser> {
     if (await this.findByEmail(dto.email)) {
-      throw new ConflictException('This email already has a Workera account');
+      throw new ConflictException(`This email already has a ${PRODUCT} account`);
     }
     const tenant = await this.userRepository.manager.findOneByOrFail(Tenant, { id: tenantId });
     const user = await this.userRepository.save(

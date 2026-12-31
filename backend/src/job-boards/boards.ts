@@ -1,8 +1,8 @@
 /**
  * Every place a job can go, and how it gets there:
- * - `api`   Workera posts, changes and removes it there.
+ * - `api`   Workeon posts, changes and removes it there.
  * - `page`  The search engine reads the job's own page.
- * - `feed`  The board fetches a list of jobs from Workera by itself, a few times a day.
+ * - `feed`  The board fetches a list of jobs from Workeon by itself, a few times a day.
  * - `hand`  The board offers no way in for us. A person posts there; applications are
  *           collected from the mailbox the board sends them to.
  */

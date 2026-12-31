@@ -1,4 +1,4 @@
-# Workera backend
+# Workeon backend
 
 NestJS, TypeORM and PostgreSQL. Setup is in the [main README](../README.md).
 

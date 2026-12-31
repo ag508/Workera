@@ -123,7 +123,7 @@ export class GDPRService {
     const interviews = await this.dataSource.transaction((manager) =>
       this.erase(manager, email, tenantId, withAccount),
     );
-    // Calendar entries outside Workera name the person as well.
+    // Calendar entries outside Workeon name the person as well.
     for (const interview of interviews) await this.meetings.cancel(interview);
   }
 

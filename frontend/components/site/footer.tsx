@@ -1,7 +1,7 @@
 import { ArrowUp } from 'lucide-react';
 import Link from 'next/link';
 import { Mark } from '@/components/brand/logo';
-import { COMPANY } from '@/lib/company';
+import { COMPANY, PRODUCT } from '@/lib/company';
 import { Play } from './play';
 import { after } from './scenes';
 
@@ -9,7 +9,7 @@ const LINKS = [
   ['Product', [['How it works', '/#how'], ['All features', '/#features'], ['Search by need', '/#search'], ['Analytics', '/#analytics'], ['Roles', '/#roles'], ['Data protection', '/#privacy']]],
   ['For candidates', [['What you can do', '/#candidates'], ['Follow my application', '/portal/login'], ['Create a candidate account', '/portal/register']]],
   ['For companies', [['Create a company account', '/register'], ['Sign in', '/login'], ['Set a new password', '/forgot-password'], ['Questions', '/#questions']]],
-  ['Workera', [['Contact us', '/contact'], ['Privacy', '/privacy'], ['Terms', '/terms']]],
+  [PRODUCT, [['Contact us', '/contact'], ['Privacy', '/privacy'], ['Terms', '/terms']]],
 ] as const;
 
 // The logo's folds repeated across the page: down, up, down, up, and out through the arrow.
@@ -42,7 +42,7 @@ export function SiteFooter() {
       <div className="mx-auto max-w-6xl px-5 pt-12 pb-8 sm:px-8">
         <div className="grid grid-cols-2 gap-x-8 gap-y-12 lg:grid-cols-[1.6fr_1fr_1.2fr_1.2fr_.6fr]">
           <div className="max-lg:col-span-2">
-            <p className="flex items-end gap-2"><Mark className="h-9" /><span className="font-display text-2xl leading-none font-bold tracking-[-0.02em]">Workera</span></p>
+            <p className="flex items-end gap-2"><Mark className="h-9" /><span className="font-display text-2xl leading-none font-bold tracking-[-0.02em]">{PRODUCT}</span></p>
             <p className="mt-4 max-w-64 text-base text-mint">Hiring in one line, from the request to the signed offer.</p>
           </div>
           {LINKS.map(([title, links]) => (

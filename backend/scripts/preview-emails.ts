@@ -7,7 +7,7 @@ import { parseEnv } from 'node:util';
 import { ConfigService } from '@nestjs/config';
 import { ANSWER_LINE } from '../src/email/answers';
 import * as t from '../src/email/react-templates';
-import { WorkeraEmailService } from '../src/email/workera-email.service';
+import { EmailService } from '../src/email/email.service';
 
 const file = join(__dirname, '../.env');
 const settings: Record<string, string> = { ...(existsSync(file) ? parseEnv(readFileSync(file, 'utf8')) : {}), ...process.env } as any;
@@ -49,13 +49,13 @@ const EMAILS: [string, t.Email, t.Brand?, Parameters<typeof t.compose>[2]?][] = 
   const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   writeFileSync(
     join(folder, 'index.html'),
-    `<!doctype html><meta charset="utf-8"><title>Emails</title><style>body{font:15px system-ui;margin:32px;color:#1b2126}main{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:32px}h2{font-size:17px;margin:0}p{margin:4px 0 10px;color:#586169}iframe{width:100%;height:640px;border:1px solid #dde1e5;border-radius:8px}details{margin-top:8px}pre{white-space:pre-wrap;background:#f1f3f5;padding:12px}</style><h1>Emails Workera sends</h1><main>` +
+    `<!doctype html><meta charset="utf-8"><title>Emails</title><style>body{font:15px system-ui;margin:32px;color:#1b2126}main{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:32px}h2{font-size:17px;margin:0}p{margin:4px 0 10px;color:#586169}iframe{width:100%;height:640px;border:1px solid #dde1e5;border-radius:8px}details{margin-top:8px}pre{white-space:pre-wrap;background:#f1f3f5;padding:12px}</style><h1>Emails Workeon sends</h1><main>` +
       emails.map((e) => `<section><h2>${escape(e.name)}</h2><p>${escape(e.subject)}</p><iframe title="${escape(e.name)}" srcdoc="${escape(e.html)}"></iframe><details><summary>As plain text</summary><pre>${escape(e.text)}</pre></details></section>`).join('') +
       '</main>',
   );
   console.log(`${emails.length} emails written to ${join(folder, 'index.html')}`);
   if (!to) return;
-  const service = new WorkeraEmailService(new ConfigService(settings), null);
+  const service = new EmailService(new ConfigService(settings), null);
   if (!service.isReady()) throw new Error('Email is not set up in backend/.env');
   let failed = 0;
   for (const { name, brand, subject, html, text } of emails) {

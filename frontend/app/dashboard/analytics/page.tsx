@@ -23,7 +23,7 @@ export default function AnalyticsPage() {
   return (
     <>
       <PageHeader title="Analytics">
-        <Button look="quiet" disabled={!query.data} onClick={() => save(new Blob([toCsv(query.data!.jobs.map((j) => ({ ...j, jobId: undefined })))], { type: 'text/csv' }), 'workera-jobs.csv')}>Export jobs as CSV</Button>
+        <Button look="quiet" disabled={!query.data} onClick={() => save(new Blob([toCsv(query.data!.jobs.map((j) => ({ ...j, jobId: undefined })))], { type: 'text/csv' }), 'workeon-jobs.csv')}>Export jobs as CSV</Button>
       </PageHeader>
       <div className="mb-8 flex flex-wrap gap-2">
         <Filter label="Period" value={days} onChange={setDays} choices={[{ value: '30', label: 'Last 30 days' }, { value: '90', label: 'Last 90 days' }, { value: '180', label: 'Last 6 months' }, { value: '365', label: 'Last 12 months' }]} />
