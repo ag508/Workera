@@ -439,7 +439,7 @@ export class RequisitionsService {
     return this.get(id, user);
   }
 
-  /** For people hired outside Workera; hires from applications are counted automatically. */
+  /** For people hired outside Workeon; hires from applications are counted automatically. */
   async fill(id: string, user: AuthUser, count = 1) {
     await this.act('fill', id, user, (manager) =>
       this.headcount.hired(manager, id, count, user.userId),

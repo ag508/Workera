@@ -1,12 +1,13 @@
 import * as React from 'react';
 import { render, toPlainText } from '@react-email/render';
-import { Action, Brand, Facts, Highlight, Lines, P, Progress, Quote, Sheet, Title, WORKERA } from './layout';
+import { Action, Brand, Facts, Highlight, Lines, P, Progress, Quote, Sheet, Title, PLATFORM } from './layout';
+import { PRODUCT } from '../../common/brand';
 
-export { WORKERA };
+export { PLATFORM };
 export type { Brand };
 
 /**
- * Every email Workera writes. A template is a function of exactly the values it
+ * Every email Workeon writes. A template is a function of exactly the values it
  * shows, so a missing or misspelled one does not compile, and React escapes
  * what people typed. `compose` puts it on the sheet of whoever sends it.
  */
@@ -19,17 +20,17 @@ export interface Email {
 
 export async function compose(
   { subject, body, ...sheet }: Email,
-  brand: Brand = WORKERA,
+  brand: Brand = PLATFORM,
   extra: { answerLine?: string; unsubscribeUrl?: string } = {},
 ): Promise<{ subject: string; html: string; text: string }> {
   const html = await render(<Sheet brand={brand} {...sheet} {...extra}>{body}</Sheet>);
   return { subject, html, text: toPlainText(html, { selectors: [{ selector: 'table.facts', format: 'dataTable' }] }) };
 }
 
-// ---- From Workera -------------------------------------------------------------------
+// ---- From Workeon -------------------------------------------------------------------
 
 export const otp = (d: { userName: string; otpCode: string; expiryMinutes: number }): Email => ({
-  subject: `Your Workera code: ${d.otpCode}`,
+  subject: `Your ${PRODUCT} code: ${d.otpCode}`,
   preview: `It works for ${d.expiryMinutes} minutes.`,
   footnote: 'If you did not ask for this code, you can ignore this email.',
   body: (
@@ -37,7 +38,7 @@ export const otp = (d: { userName: string; otpCode: string; expiryMinutes: numbe
       <Title>Your code</Title>
       <P>Hi {d.userName}, enter this code to continue.</P>
       <Highlight main={d.otpCode} code />
-      <P soft>It works for {d.expiryMinutes} minutes. Nobody from Workera will ever ask you for it.</P>
+      <P soft>It works for {d.expiryMinutes} minutes. Nobody from {PRODUCT} will ever ask you for it.</P>
     </>
   ),
 });
@@ -51,11 +52,11 @@ export const invitation = (d: {
   resetUrl: string;
   days: number;
 }): Email => ({
-  subject: `${d.inviterName} invited you to ${d.companyName} on Workera`,
+  subject: `${d.inviterName} invited you to ${d.companyName} on ${PRODUCT}`,
   preview: 'Choose a password to join the team.',
   body: (
     <>
-      <Title>Join {d.companyName} on Workera</Title>
+      <Title>Join {d.companyName} on {PRODUCT}</Title>
       <P>
         Hi {d.userName}, {d.inviterName} invited you to the place where {d.companyName} handles its
         hiring. Your role is <strong>{d.role}</strong>.
@@ -67,13 +68,13 @@ export const invitation = (d: {
 });
 
 export const welcomeRecruiter = (d: { userName: string; dashboardUrl: string }): Email => ({
-  subject: 'Welcome to Workera',
+  subject: `Welcome to ${PRODUCT}`,
   preview: 'Your company is set up.',
   body: (
     <>
       <Title>Welcome, {d.userName}</Title>
       <P>Your company is set up. Publish a first job, or invite your team so that you can decide together.</P>
-      <Action href={d.dashboardUrl}>Open Workera</Action>
+      <Action href={d.dashboardUrl}>Open {PRODUCT}</Action>
     </>
   ),
 });

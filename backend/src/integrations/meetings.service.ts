@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { Interview } from '../database/entities/interview.entity';
 import { CalendarEvent, GoogleCalendarService } from './google-calendar.service';
 import { ZoomService } from './zoom.service';
+import { PRODUCT } from '../common/brand';
 
 export type VideoPlatform = 'zoom' | 'google_meet' | 'teams' | 'webex' | 'in_person';
 
@@ -38,7 +39,7 @@ export class MeetingsService {
         interview.videoMetadata = { passcode: meeting.passcode };
       }
     } else if (needsLink && videoPlatform !== 'google_meet') {
-      warnings.push('Workera cannot create this kind of meeting.');
+      warnings.push(`${PRODUCT} cannot create this kind of meeting.`);
     }
 
     const wantsMeet = needsLink && videoPlatform === 'google_meet';

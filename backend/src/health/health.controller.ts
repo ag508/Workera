@@ -9,7 +9,7 @@ export class HealthController {
     return {
       status: 'ok',
       timestamp: new Date().toISOString(),
-      service: 'workera-api',
+      service: 'workeon-api',
       version: process.env.APP_VERSION || 'dev',
     };
   }

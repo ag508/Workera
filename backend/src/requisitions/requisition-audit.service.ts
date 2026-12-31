@@ -4,12 +4,13 @@ import { EntityManager, Repository } from 'typeorm';
 import { ActivityFeed, ActivityType } from '../database/entities/activity-feed.entity';
 import { AuditAction, JobRequisition, RequisitionAuditLog } from '../database/entities/requisitions';
 import { User } from '../database/entities/user.entity';
+import { PRODUCT } from '../common/brand';
 
 export interface AuditEntry {
   action: AuditAction;
   /** Completes "<name> ...", for example "rejected REQ-2026-00001: no budget". */
   did: string;
-  /** Leave out when Workera acted by itself. */
+  /** Leave out when Workeon acted by itself. */
   userId?: string;
   changes?: { field: string; oldValue: any; newValue: any }[];
 }
@@ -28,7 +29,7 @@ export class RequisitionAuditService {
     { action, did, userId, changes }: AuditEntry,
   ): Promise<void> {
     const user = userId && (await manager.findOneBy(User, { id: userId }));
-    const name = user ? `${user.firstName} ${user.lastName}`.trim() : 'Workera';
+    const name = user ? `${user.firstName} ${user.lastName}`.trim() : PRODUCT;
     const { id, tenantId, requisitionNumber, jobTitle } = requisition;
     await manager.save(
       manager.create(RequisitionAuditLog, {

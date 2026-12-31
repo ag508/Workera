@@ -1,3 +1,5 @@
+import { PRODUCT } from '@/lib/company';
+
 /**
  * The only place that talks to the backend. Pages use the functions in
  * `team.ts`, `portal.ts` and `site.ts`, which are typed and built on `request`.
@@ -16,7 +18,7 @@ export class ApiError extends Error {
   }
 }
 
-const storageKey = (audience: Audience) => `workera.${audience}`;
+const storageKey = (audience: Audience) => `workeon.${audience}`;
 
 export const session = {
   token(audience: Audience): string | null {
@@ -31,7 +33,7 @@ export const session = {
 };
 
 /** Tells the app that a session ran out, so it can show the sign-in page. */
-export const SESSION_ENDED = 'workera:session-ended';
+export const SESSION_ENDED = 'workeon:session-ended';
 
 interface Options {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -63,7 +65,7 @@ async function send(path: string, { method = 'GET', body, query, as }: Options):
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError('Workera cannot be reached. Check your connection and try again.', 0);
+    throw new ApiError(`${PRODUCT} cannot be reached. Check your connection and try again.`, 0);
   }
   if (response.ok) return response;
 

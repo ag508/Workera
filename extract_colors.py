@@ -3,7 +3,7 @@ import sys
 import os
 
 try:
-    img_path = 'frontend/public/images/brand/Workera_Full_Icon.png'
+    img_path = 'docs/old-brand/Workera_Full_Icon.png'
     if not os.path.exists(img_path):
         print(f"Error: File not found at {img_path}")
         sys.exit(1)

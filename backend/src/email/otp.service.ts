@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThan } from 'typeorm';
 import { Otp, OtpPurpose } from '../database/entities/otp.entity';
-import { WorkeraEmailService } from './workera-email.service';
+import { EmailService } from './email.service';
 
 @Injectable()
 export class OTPService implements OnModuleDestroy {
@@ -14,7 +14,7 @@ export class OTPService implements OnModuleDestroy {
   private readonly cleanupTimer: NodeJS.Timeout;
 
   constructor(
-    private emailService: WorkeraEmailService,
+    private emailService: EmailService,
     @InjectRepository(Otp) private otpRepo: Repository<Otp>,
   ) {
     this.cleanupTimer = setInterval(() => this.cleanupExpiredOTPs(), 5 * 60 * 1000);

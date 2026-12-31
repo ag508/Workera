@@ -1,6 +1,6 @@
-# Workera
+# Workeon
 
-<img src="frontend/public/images/brand/Workera_Full_Icon.png" alt="Workera" width="160"/>
+<img src="frontend/app/icon.svg" alt="Workeon" width="120"/>
 
 Hiring software for several companies on one installation. Each company has its own team, jobs, candidates and careers page, and sees nothing of the others.
 
@@ -47,9 +47,11 @@ The first start creates a demo company:
 
 | | Address | Sign in |
 |---|---|---|
-| Hiring team | http://localhost:3000/login | `admin@workera.ai` / `admin123` |
-| Candidate | http://localhost:3000/portal/login?company=demo | `demo@workera.ai` / `demo123` |
+| Hiring team | http://localhost:3000/login | `admin@workeon.example` / `admin123` |
+| Candidate | http://localhost:3000/portal/login?company=demo | `demo@workeon.example` / `demo123` |
 | Careers page | http://localhost:3000/careers/demo | |
+
+A demo company created before the product was renamed keeps its old logins, `admin@workera.ai` and `demo@workera.ai`.
 
 You can also register your own company at `/register`. Without an email provider nothing is sent; in development the one-time codes appear in the backend terminal as `[dev] Code for ...`.
 

@@ -7,7 +7,7 @@ import { AuthUser } from '../auth/decorators/current-user.decorator';
 import { Interview, InterviewStatus, InterviewType, User } from '../database/entities';
 import { ActivityType } from '../database/entities/activity-feed.entity';
 import { ApplicationStatus } from '../database/entities/application.entity';
-import { WorkeraEmailService } from '../email/workera-email.service';
+import { EmailService } from '../email/email.service';
 import { MeetingsService, VideoPlatform } from '../integrations/meetings.service';
 import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
 import { SchedulerService } from '../scheduler/scheduler.service';
@@ -54,7 +54,7 @@ export class InterviewsService implements OnModuleInit {
     @InjectRepository(Interview) private readonly interviews: Repository<Interview>,
     private readonly applications: ApplicationsService,
     private readonly meetings: MeetingsService,
-    private readonly email: WorkeraEmailService,
+    private readonly email: EmailService,
     private readonly bell: InAppNotificationsService,
     private readonly activity: ActivityFeedService,
     private readonly scheduler: SchedulerService,

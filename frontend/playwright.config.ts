@@ -5,7 +5,7 @@ import { defineConfig, devices } from '@playwright/test';
  *   backend   npm run start:dev > ../backend.log   (development mode prints one-time codes;
  *             set RATE_LIMIT_DISABLED=true, because the tests register many accounts)
  *   frontend  npm run build && npm start
- *   tests     WORKERA_LOG=../backend.log npm run test:ui
+ *   tests     WORKEON_LOG=../backend.log npm run test:ui
  * Each test creates its own company, so existing data is not touched.
  */
 export default defineConfig({

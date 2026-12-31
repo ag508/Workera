@@ -20,7 +20,7 @@ import {
   UpdateCandidateProfileDto,
 } from './candidate-portal.dto';
 import { Job, JobStatus } from '../database/entities/job.entity';
-import { WorkeraEmailService } from '../email/workera-email.service';
+import { EmailService } from '../email/email.service';
 import { OTPService } from '../email/otp.service';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
@@ -47,7 +47,7 @@ export class CandidatePortalService {
     @InjectRepository(Job)
     private jobRepository: Repository<Job>,
     private jwtService: JwtService,
-    private emailService: WorkeraEmailService,
+    private emailService: EmailService,
     private otpService: OTPService,
   ) {}
 

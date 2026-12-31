@@ -1,5 +1,5 @@
 import { EmailRetryService } from '../../src/email/email-retry.service';
-import { WorkeraEmailService } from '../../src/email/workera-email.service';
+import { EmailService } from '../../src/email/email.service';
 import { bearer, Harness, startHarness } from './harness';
 
 /** Only the provider is imitated here: everything from the request to its door is real. */
@@ -25,7 +25,7 @@ describe('emails that cannot be sent at once', () => {
   beforeAll(async () => {
     h = await startHarness();
     ({ token } = await h.registerCompany('Acme', 'owner@acme.test'));
-    Object.assign(h.app.get(WorkeraEmailService), { provider: 'resend', resend: { emails: { send } } });
+    Object.assign(h.app.get(EmailService), { provider: 'resend', resend: { emails: { send } } });
   }, 60000);
   beforeEach(async () => {
     answers = [];

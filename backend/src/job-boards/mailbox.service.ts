@@ -126,7 +126,7 @@ export class MailboxService implements OnModuleInit {
     const [sender] = addresses(mail.from);
     const header = (name: string) => String(mail.headers.get(name) || '');
     // Our own emails, when they are sent from the same mailbox.
-    if (/^workera/i.test(header('x-mailer'))) return;
+    if (/^work(era|eon)/i.test(header('x-mailer'))) return;
 
     // With an attachment, the parser leaves out the text of an email that is only HTML.
     if (!mail.text && mail.html) {

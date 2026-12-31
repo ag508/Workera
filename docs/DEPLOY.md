@@ -1,8 +1,12 @@
-# Putting Workera online
+# Putting Workeon online
+
+The product was called Workera until December 2026. People see the new name everywhere; it is set in `frontend/lib/company.ts`
+and `backend/src/common/brand.ts`. These internal names stay `workera`, because data and access depend on them: the server
+folder, its Docker project and database, the Docker Hub image, the Cloudflare Worker, the Amplify app and the AWS role.
 
 | Part | Runs on | Address |
 |---|---|---|
-| Website (`frontend`) | AWS Amplify, app `workera`, Mumbai (`ap-south-1`) | `https://workera.kauzway.com` |
+| Website (`frontend`) | AWS Amplify, app `workera`, Mumbai (`ap-south-1`) | `https://workeon.kauzway.com` |
 | Backend (`backend`) and PostgreSQL | Docker on the Ubuntu server, folder `~/workera` | `https://workera-api.shy-recipe-61ff.workers.dev` |
 
 The backend can't run on Amplify: it needs live connections, timers and a server that is always on.
@@ -78,7 +82,7 @@ tunnel address replaces the Worker.
 
 ### Google sign-in for calendars
 
-Add `https://workera.kauzway.com/oauth/google` as an authorized redirect address to the client in Google Cloud.
+Add `https://workeon.kauzway.com/oauth/google` as an authorized redirect address to the client in Google Cloud.
 
 ## GitHub
 
@@ -110,6 +114,6 @@ aws amplifygen3 deploy --filter frontend --env production
 ```
 
 - Addresses are built in, so deploy again after changing one: `aws amplifygen3 var set NEXT_PUBLIC_API_URL https://... --app workera -e production`
-- Domain: `aws amplifygen3 domain get workera.kauzway.com --app workera` shows its state and the three DNS records it needs at BigRock.
+- Domain: `aws amplifygen3 domain get workeon.kauzway.com --app workera` shows its state and the three DNS records it needs at BigRock.
 - The build command is saved in Amplify too. Change it in `frontend/amplify.jsonc` and with `aws amplifygen3 app edit --app workera --build-command "..."`.
 - The adapter stays at 1.1.0: Amplify refuses two of the routes that 1.1.1 writes for this site.

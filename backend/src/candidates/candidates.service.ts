@@ -17,7 +17,7 @@ import { AuthUser } from '../auth/decorators/current-user.decorator';
 import { Candidate, Job, Resume } from '../database/entities';
 import { ActivityType } from '../database/entities/activity-feed.entity';
 import { unsubscribeUrl } from '../email/unsubscribe';
-import { WorkeraEmailService } from '../email/workera-email.service';
+import { EmailService } from '../email/email.service';
 import { FilesService, hasText, ResumeFile, ResumeUploadDto } from '../files/files.service';
 import { GDPRService } from '../gdpr/gdpr.service';
 import { AIResumeParserService, jobCriteria } from './ai-resume-parser.service';
@@ -66,7 +66,7 @@ export class CandidatesService {
     private readonly parser: AIResumeParserService,
     private readonly files: FilesService,
     private readonly ai: AiService,
-    private readonly email: WorkeraEmailService,
+    private readonly email: EmailService,
     private readonly activity: ActivityFeedService,
     private readonly privacy: GDPRService,
   ) {}

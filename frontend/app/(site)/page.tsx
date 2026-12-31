@@ -9,10 +9,23 @@ import { Story } from '@/components/site/story';
 import { ButtonLink } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
 import { ROLE } from '@/lib/labels';
+import { COMPANY, PRODUCT, SITE_URL } from '@/lib/company';
+
+const ABOUT = `${PRODUCT} is hiring and applicant tracking software: headcount approvals, job posts, applicants, interviews and offers in one place.`;
 
 export const metadata: Metadata = {
-  title: { absolute: 'Workera' },
-  description: 'Hiring software that keeps approvals, jobs, applicants, interviews and offers in one line.',
+  title: { absolute: `${PRODUCT} | Hiring and applicant tracking software` },
+  description: ABOUT,
+};
+
+/** Tells search engines what the name stands for, and who is behind it. */
+const SCHEMA = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    { '@type': 'Organization', '@id': `${SITE_URL}/#company`, name: COMPANY.name, url: COMPANY.website, email: COMPANY.email, telephone: COMPANY.phone, sameAs: [COMPANY.linkedin] },
+    { '@type': 'WebSite', name: PRODUCT, alternateName: `${PRODUCT} by Kauzway`, url: `${SITE_URL}/`, publisher: { '@id': `${SITE_URL}/#company` } },
+    { '@type': 'SoftwareApplication', name: PRODUCT, url: `${SITE_URL}/`, description: ABOUT, applicationCategory: 'BusinessApplication', applicationSubCategory: 'Recruiting software', operatingSystem: 'Web', publisher: { '@id': `${SITE_URL}/#company` } },
+  ],
 };
 
 const wrap = 'mx-auto max-w-6xl px-5 sm:px-8';
@@ -42,15 +55,15 @@ const SAFE = [
   ['Roles on every action', 'What someone may not do is refused by the server, not just hidden on the screen.'],
   ['Audit log', 'See who changed, exported or opened what, and when.'],
   ['Privacy requests', 'Candidates can download or delete their data themselves. Your team can do it for them too.'],
-  ['Old records', 'Workera lists candidates nobody has touched for two years, so you can delete them.'],
+  ['Old records', `${PRODUCT} lists candidates nobody has touched for two years, so you can delete them.`],
   ['Confirmed addresses', 'New accounts prove that the email address is theirs with a one-time code.'],
 ];
 
 const QUESTIONS = [
   ['What do we need to get started?', 'An email address. Create your company, invite your team and publish a job. Departments, budgets and approval rules can follow when you need them.'],
   ['Do candidates need an account to apply?', 'No. They open the job, add their resume and send it. An account is only for following the application, answering an offer and reading messages.'],
-  ['Does Workera post to LinkedIn or Indeed?', 'Workera prepares a job list in the format each of them reads, but both decide themselves whom they accept, so you apply there first. Boards such as Adzuna, Jooble and Talent.com read your jobs once you register the list with them. Applications that a board sends to your mailbox are added to the job by themselves.'],
-  ['Does a computer decide who gets rejected?', 'No. Workera compares resumes with the job and suggests an order. People on your team move applicants forward or turn them down.'],
+  [`Does ${PRODUCT} post to LinkedIn or Indeed?`, `${PRODUCT} prepares a job list in the format each of them reads, but both decide themselves whom they accept, so you apply there first. Boards such as Adzuna, Jooble and Talent.com read your jobs once you register the list with them. Applications that a board sends to your mailbox are added to the job by themselves.`],
+  ['Does a computer decide who gets rejected?', `No. ${PRODUCT} compares resumes with the job and suggests an order. People on your team move applicants forward or turn them down.`],
   ['Does it work without AI?', 'Yes. Without an AI key, resumes are read by fixed rules, matching compares skills and search compares words. With one, all three also understand meaning. The app tells you which one was used.'],
   ['Which calendars and meeting tools does it work with?', 'Google Calendar with Google Meet, and Zoom. For anything else, paste the meeting link or enter an address.'],
   ['Can we bring the candidates we already have?', 'Yes. Import a list as a CSV file, or add a whole folder of resumes at once, scans included. You can export your candidates at any time, too.'],
@@ -60,6 +73,7 @@ const QUESTIONS = [
 export default function LandingPage() {
   return (
     <div data-site>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(SCHEMA) }} />
       <Hero />
 
       <section id="how" className="bg-mist py-20 lg:pt-28 lg:pb-16">
@@ -85,7 +99,7 @@ export default function LandingPage() {
           <div className="mb-14 flex flex-wrap items-end justify-between gap-x-12 gap-y-7">
             <div className="max-w-2xl">
               <h2 className={heading}>Candidates always know where they stand</h2>
-              <p className="mt-5 text-lg text-mint">Good people have other options, and silence sends them there. With Workera, everyone who applies gets their own pages at your company.</p>
+              <p className="mt-5 text-lg text-mint">Good people have other options, and silence sends them there. With {PRODUCT}, everyone who applies gets their own pages at your company.</p>
             </div>
             <ButtonLink look="secondary" size="lg" href="/portal/login">Follow my application</ButtonLink>
           </div>

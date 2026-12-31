@@ -26,7 +26,7 @@ export class BoardError extends Error {
   }
 }
 
-/** Talks to the platforms that Workera posts to directly. */
+/** Talks to the platforms that Workeon posts to directly. */
 @Injectable()
 export class PublishersService {
   private readonly logger = new Logger(PublishersService.name);

@@ -17,6 +17,7 @@ import { useCan, useMe, useSignedIn, useSignOut } from '@/lib/session';
 import { GlobalSearch } from './global-search';
 import { Notifications } from './notifications';
 import { useRealtime } from './realtime';
+import { PRODUCT } from '@/lib/company';
 
 const NAV: { href: string; label: string; icon: LucideIcon; badge?: 'approvals' | 'messages' }[] = [
   { href: '/dashboard', label: 'Overview', icon: Home },
@@ -82,7 +83,7 @@ function SignedIn({ children }: { children: ReactNode }) {
   if (me.isError) {
     return (
       <main className="mx-auto max-w-lg p-6 pt-24">
-        <Empty title="Workera could not be opened" action={<><Button onClick={() => me.refetch()}>Try again</Button><Button look="secondary" onClick={signOut}>Sign out</Button></>}>{me.error.message}</Empty>
+        <Empty title={`${PRODUCT} could not be opened`} action={<><Button onClick={() => me.refetch()}>Try again</Button><Button look="secondary" onClick={signOut}>Sign out</Button></>}>{me.error.message}</Empty>
       </main>
     );
   }
@@ -94,7 +95,7 @@ function SignedIn({ children }: { children: ReactNode }) {
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:rounded-md focus:bg-white focus:px-4 focus:py-2">Skip to content</a>
       <aside className={cn('fixed inset-0 z-40 bg-mist px-3 py-4 lg:sticky lg:top-0 lg:z-auto lg:block lg:h-dvh lg:overflow-y-auto', !open && 'hidden')}>
         <div className="mb-7 flex items-center justify-between px-3 pt-1">
-          <Link href="/dashboard" aria-label="Workera, overview"><Logo /></Link>
+          <Link href="/dashboard" aria-label={`${PRODUCT}, overview`}><Logo /></Link>
           <IconButton label="Close menu" className="lg:hidden" onClick={() => setOpen(false)}><X /></IconButton>
         </div>
         <Navigation />

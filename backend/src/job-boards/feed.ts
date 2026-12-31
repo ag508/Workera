@@ -1,5 +1,6 @@
 import { Job } from '../database/entities/job.entity';
 import { countryName, readPlace } from './place';
+import { PRODUCT } from '../common/brand';
 
 const JOB_TYPES: Record<string, string> = {
   full_time: 'fulltime',
@@ -64,7 +65,7 @@ export function commonFeed(input: FeedInput): string {
       element('requisitionid', job.requisitionId || job.id),
       element('url', link(input, job)),
       element('company', company),
-      element('sourcename', 'Workera'),
+      element('sourcename', PRODUCT),
       element('city', place.city),
       element('state', place.state),
       element('country', place.country),

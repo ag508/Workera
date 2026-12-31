@@ -1,8 +1,8 @@
 {
-  "name": "workera-monorepo",
+  "name": "workeon-monorepo",
   "version": "1.0.0",
   "private": true,
-  "description": "Workera - Enterprise-Grade Recruitment Automation Platform",
+  "description": "Workeon - Enterprise-Grade Recruitment Automation Platform",
   "workspaces": [
     "frontend",
     "backend"

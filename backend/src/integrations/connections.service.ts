@@ -3,7 +3,7 @@ import { DataSource } from 'typeorm';
 import { AiService } from '../ai/ai.service';
 import { isSealed, seal, unseal } from '../common/secrets';
 import { Tenant } from '../database/entities/tenant.entity';
-import { WorkeraEmailService } from '../email/workera-email.service';
+import { EmailService } from '../email/email.service';
 
 export interface ZoomConnection {
   accountId?: string;
@@ -49,7 +49,7 @@ export class ConnectionsService implements OnModuleInit {
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly email: WorkeraEmailService,
+    private readonly email: EmailService,
     private readonly ai: AiService,
   ) {}
 

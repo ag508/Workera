@@ -12,6 +12,6 @@ export const ANSWER_LINE = 'Please write your answer above this line';
 
 /** Where an answer belongs: `t` for a conversation, `u` for a teammate. */
 export function readReference(headers: string): { kind: 't' | 'u'; id: string } | undefined {
-  const found = [...headers.matchAll(/<workera\.([tu])\.([0-9a-f-]{36})\./g)].at(-1);
+  const found = [...headers.matchAll(/<work(?:era|eon)\.([tu])\.([0-9a-f-]{36})\./g)].at(-1);
   return found && { kind: found[1] as 't' | 'u', id: found[2] };
 }

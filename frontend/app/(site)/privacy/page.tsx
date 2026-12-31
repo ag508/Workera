@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
 import { Legal } from '@/components/shell/legal';
-import { COMPANY, COMPANY_LINE } from '@/lib/company';
+import { COMPANY, COMPANY_LINE, PRODUCT } from '@/lib/company';
 
-export const metadata: Metadata = { title: "Privacy Policy" };
+export const metadata: Metadata = { title: "Privacy Policy", description: `Which personal data ${PRODUCT} uses, why, and how to have it deleted.` };
 
 export default function PrivacyPage() {
   return (
@@ -30,9 +30,9 @@ export default function PrivacyPage() {
         [
           "4. Google Calendar",
           [
-            "A company that uses Workera can connect a Google account. Workera then creates, changes and removes the calendar events of the interviews it schedules, including their Google Meet links. When the account is connected, Workera reads the calendar's name to show which account it is. It does not use other events.",
-            "Google's access keys are stored encrypted, are used only for this purpose, and are deleted when the company disconnects Google in Workera's settings. We do not sell data received from Google, use it for advertising, or use it to train AI models.",
-            "Workera's use and transfer of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements."
+            `A company that uses ${PRODUCT} can connect a Google account. ${PRODUCT} then creates, changes and removes the calendar events of the interviews it schedules, including their Google Meet links. When the account is connected, ${PRODUCT} reads the calendar's name to show which account it is. It does not use other events.`,
+            `Google's access keys are stored encrypted, are used only for this purpose, and are deleted when the company disconnects Google in ${PRODUCT}'s settings. We do not sell data received from Google, use it for advertising, or use it to train AI models.`,
+            `${PRODUCT}'s use and transfer of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements.`
           ]
         ],
         [
@@ -50,7 +50,7 @@ export default function PrivacyPage() {
         [
           "7. Contact Us",
           [
-            "Workera is run by the company below. If you have any questions about this Privacy Policy, please contact us:",
+            `${PRODUCT} is run by the company below. If you have any questions about this Privacy Policy, please contact us:`,
             COMPANY_LINE,
             `Email: ${COMPANY.email}`,
             `Phone: ${COMPANY.phone}`

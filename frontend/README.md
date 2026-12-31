@@ -1,4 +1,4 @@
-# Workera frontend
+# Workeon frontend
 
 Next.js (App Router), Tailwind and TanStack Query. Setup is in the [main README](../README.md).
 

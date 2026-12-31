@@ -10,12 +10,13 @@ import * as nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 import { ANSWER_LINE, Answers } from './answers';
 import * as templates from './react-templates';
+import { PRODUCT } from '../common/brand';
 
 /** Shown as the sender, so it must not break out of the name. */
 const plainName = (name: string) => name.replace(/["<>\\\r\n,;:@]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** Nobody has these. The demo company uses them, and bounces hurt the sender's reputation. */
-const MADE_UP = /@example\.(com|net|org)$/i;
+const MADE_UP = /(@example\.(com|net|org)|\.example)$/i;
 
 /** After each failed try. Then every three hours, until the email is no longer of use. */
 const WAIT_SECONDS = [10, 60, 300, 900, 3600];
@@ -30,7 +31,7 @@ export interface SendEmailOptions {
   html?: string;
   text?: string;
   replyTo?: string;
-  /** The company it is sent for: "Acme via Workera". */
+  /** The company it is sent for: "Acme via Workeon". */
   onBehalfOf?: string;
   /** Comes back in the headers of an answer, and says where it belongs. See `answers()`. */
   reference?: string;
@@ -53,14 +54,14 @@ export interface Waiting {
 }
 
 const referenceHeaders = ({ reference }: SendEmailOptions): Record<string, string> =>
-  reference ? { References: `<${reference}.0@workera>` } : {};
+  reference ? { References: `<${reference}.0@workeon>` } : {};
 
 const unsubscribeHeaders = ({ unsubscribeUrl }: SendEmailOptions): Record<string, string> =>
   unsubscribeUrl ? { 'List-Unsubscribe': `<${unsubscribeUrl}>` } : {};
 
 type Data<T extends (data: any) => unknown> = Parameters<T>[0];
 export interface SendResult {
-  /** The provider has the email, or Workera keeps it and goes on trying. */
+  /** The provider has the email, or Workeon keeps it and goes on trying. */
   success: boolean;
   queued?: boolean;
   /** Nobody keeps it, but another try may work. */
@@ -86,13 +87,13 @@ interface Sending extends Waiting {
   unsubscribeUrl?: string;
   /** The sender keeps its own list, with this name for the email. */
   onceAs?: string;
-  /** About a company, but in Workera's own name. */
-  fromWorkera?: boolean;
+  /** About a company, but in Workeon's own name. */
+  fromPlatform?: boolean;
 }
 
 @Injectable()
-export class WorkeraEmailService {
-  private readonly logger = new Logger(WorkeraEmailService.name);
+export class EmailService {
+  private readonly logger = new Logger(EmailService.name);
   private transporter: nodemailer.Transporter | null = null;
   private resend: Resend | null = null;
   private provider: Provider = 'none';
@@ -199,7 +200,7 @@ export class WorkeraEmailService {
     const name =
       this.configService.get<string>('RESEND_FROM_NAME') ||
       this.configService.get<string>('SMTP_FROM_NAME') ||
-      'Workera';
+      PRODUCT;
     const email =
       this.configService.get<string>('RESEND_FROM') ||
       this.configService.get<string>('SMTP_FROM') ||
@@ -311,7 +312,7 @@ export class WorkeraEmailService {
     if (options.onBehalfOf) sender.name = `${plainName(options.onBehalfOf)} via ${sender.name}`;
     const { to, subject, html, text } = options;
     const headers = {
-      'X-Mailer': 'Workera/1.0',
+      'X-Mailer': 'Workeon/1.0',
       'Auto-Submitted': 'auto-generated',
       ...referenceHeaders(options),
       ...unsubscribeHeaders(options),
@@ -369,9 +370,9 @@ export class WorkeraEmailService {
     const tenant = await manager.findOneBy(Tenant, { id: tenantId });
     const mailbox = (tenant?.settings as any)?.jobBoards?.mailbox;
     if (!mailbox?.on || !isEmail(mailbox.user)) return { replyTo: email };
-    if (threadId) return { replyTo: mailbox.user, reference: `workera.t.${threadId}` };
+    if (threadId) return { replyTo: mailbox.user, reference: `workeon.t.${threadId}` };
     const user = await manager.findOneBy(User, { tenantId, email });
-    return user ? { replyTo: mailbox.user, reference: `workera.u.${user.id}` } : { replyTo: email };
+    return user ? { replyTo: mailbox.user, reference: `workeon.u.${user.id}` } : { replyTo: email };
   }
 
   /** False in development without credentials, where messages are only logged. */
@@ -379,7 +380,7 @@ export class WorkeraEmailService {
     return this.isConfigured;
   }
 
-  // ---- From Workera, to teammates and about logins ------------------------------------
+  // ---- From Workeon, to teammates and about logins ------------------------------------
 
   sendOTP(email: string, userName: string, otpCode: string, expiryMinutes = 10): Result {
     return this.send(email, templates.otp({ userName, otpCode, expiryMinutes }), {
@@ -390,7 +391,7 @@ export class WorkeraEmailService {
 
   sendInvitation(email: string, data: Data<typeof templates.invitation>, inviter: Answers): Result {
     const { tenantId, email: teammate } = inviter;
-    return this.send(email, templates.invitation(data), { fromWorkera: true, tenantId, teammate, topic: 'invitation' });
+    return this.send(email, templates.invitation(data), { fromPlatform: true, tenantId, teammate, topic: 'invitation' });
   }
 
   sendWelcomeRecruiter(email: string, userName: string, dashboardUrl: string): Result {
@@ -475,11 +476,11 @@ export class WorkeraEmailService {
   }
 
   private async send(to: string, template: templates.Email, options: Sending = {}): Result {
-    const { answers, unsubscribeUrl, onceAs, fromWorkera, ...waiting } = options;
+    const { answers, unsubscribeUrl, onceAs, fromPlatform, ...waiting } = options;
     const tenantId = waiting.tenantId ?? answers?.tenantId;
     const [back, brand] = await Promise.all([
       answers && this.answers(answers),
-      tenantId && !fromWorkera ? this.brand(tenantId) : undefined,
+      tenantId && !fromPlatform ? this.brand(tenantId) : undefined,
     ]);
     const content = await templates.compose(template, brand, { unsubscribeUrl, answerLine: back?.reference && ANSWER_LINE });
     const email = { to, ...content, ...back, unsubscribeUrl, onBehalfOf: brand?.name };

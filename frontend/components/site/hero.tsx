@@ -5,13 +5,14 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Mark } from '@/components/brand/logo';
 import { ButtonLink } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
+import { PRODUCT } from '@/lib/company';
 
 const Small = ({ children }: { children: ReactNode }) => <span className="mt-0.5 block text-xs text-slate">{children}</span>;
 const Person = ({ initials, className }: { initials: string; className?: string }) => (
   <span className={cn('grid size-8 place-items-center rounded-full border-2 border-white text-xs font-bold', className)}>{initials}</span>
 );
 
-/** The way of one position through Workera. The ribbon, the travelling label and the text below share this list. */
+/** The way of one position through Workeon. The ribbon, the travelling label and the text below share this list. */
 const STAGES: { name: string; fold: string; text: string; card: ReactNode }[] = [
   { name: 'Request', fold: 'bg-mint text-deep', text: 'A manager asks for a position. The budget is reserved and the right people are asked to approve, in the right order.', card: <><span className="flex items-center justify-between">Finance <Check className="size-4 text-forest" strokeWidth={3} /></span><Small>$95,000 reserved</Small></> },
   { name: 'Job', fold: 'bg-green text-deep', text: 'One click turns the approved request into a job on your careers page, with its own application form and links to share.', card: <><span className="flex items-center gap-2"><span className="size-2 rounded-full bg-green" />Published</span><Small>On your careers page</Small></> },
@@ -47,7 +48,7 @@ export function Hero() {
       <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
         <h1 className="max-w-5xl text-[clamp(2.75rem,7.4vw,6rem)] leading-[0.98] font-black tracking-[-0.035em]">From headcount request to signed offer</h1>
         <div className="mt-7 flex flex-wrap items-end justify-between gap-x-12 gap-y-7">
-          <p className="max-w-xl text-lg text-mint">Workera is hiring software for the whole way: approvals and budget, jobs and careers page, applicants, interviews and offers. Your team, your approvers and your candidates all look at the same thing.</p>
+          <p className="max-w-xl text-lg text-mint">{PRODUCT} is hiring and applicant tracking software for the whole way: approvals and budget, jobs and careers page, applicants, interviews and offers. Your team, your approvers and your candidates all look at the same thing.</p>
           <div className="flex flex-wrap gap-3">
             <ButtonLink size="lg" look="secondary" href="/register">Create a company account</ButtonLink>
             <ButtonLink size="lg" look="quiet" href="#how" className="text-white shadow-[inset_0_0_0_1px_var(--color-green)] hover:bg-forest-dark">See how it works</ButtonLink>

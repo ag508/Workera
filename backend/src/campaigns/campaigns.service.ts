@@ -19,7 +19,7 @@ import {
 } from '../database/entities/email-campaign.entity';
 import { Tenant } from '../database/entities/tenant.entity';
 import { readUnsubscribe, unsubscribeUrl } from '../email/unsubscribe';
-import { SendResult, WorkeraEmailService } from '../email/workera-email.service';
+import { SendResult, EmailService } from '../email/email.service';
 import { SchedulerService } from '../scheduler/scheduler.service';
 import { CreateCampaignDto } from './campaigns.dto';
 
@@ -34,7 +34,7 @@ export class CampaignsService implements OnModuleInit {
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly email: WorkeraEmailService,
+    private readonly email: EmailService,
     private readonly activity: ActivityFeedService,
     private readonly scheduler: SchedulerService,
   ) {}

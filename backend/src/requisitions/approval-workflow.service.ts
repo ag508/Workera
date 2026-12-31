@@ -23,7 +23,7 @@ import {
 } from '../database/entities/requisitions';
 import { NotificationType } from '../database/entities/notification.entity';
 import { User, UserRole } from '../database/entities/user.entity';
-import { WorkeraEmailService } from '../email/workera-email.service';
+import { EmailService } from '../email/email.service';
 import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
 import { SchedulerService } from '../scheduler/scheduler.service';
 import { RequisitionAuditService } from './requisition-audit.service';
@@ -102,7 +102,7 @@ export class ApprovalWorkflowService implements OnModuleInit {
     private readonly dataSource: DataSource,
     private readonly audit: RequisitionAuditService,
     private readonly bell: InAppNotificationsService,
-    private readonly email: WorkeraEmailService,
+    private readonly email: EmailService,
     private readonly scheduler: SchedulerService,
   ) {}
 

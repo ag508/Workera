@@ -12,7 +12,7 @@ interface Props { params: Promise<{ company: string }>; searchParams: Promise<{ 
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const company = await orNotFound(site.company((await params).company));
-  return { title: { absolute: `Jobs at ${company.name}` }, description: company.tagline || `Open positions at ${company.name}` };
+  return { title: { absolute: `Jobs at ${company.name}` }, description: company.tagline || `Open positions at ${company.name}`, openGraph: { type: 'website', siteName: company.name, url: './' } };
 }
 
 export default async function CareersPage({ params, searchParams }: Props) {

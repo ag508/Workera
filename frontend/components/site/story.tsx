@@ -5,9 +5,10 @@ import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { cn } from '@/lib/cn';
 import { Play } from './play';
 import { ApplyScene, ChooseScene, InterviewScene, OfferScene, PublishScene, RequestScene } from './scenes';
+import { PRODUCT } from '@/lib/company';
 
 const STEPS: { title: string; text: string; points: string[]; scene: ComponentType; fold: string }[] = [
-  { title: 'Ask for the position', text: 'A manager says who is needed and why. Workera reserves the budget, works out who has to approve, and reminds them before time runs out.', points: ['Rules by salary, grade, headcount, department or cost center', 'Late approvals are passed on instead of forgotten', 'A rejected request can be changed and submitted again'], scene: RequestScene, fold: 'bg-mint' },
+  { title: 'Ask for the position', text: `A manager says who is needed and why. ${PRODUCT} reserves the budget, works out who has to approve, and reminds them before time runs out.`, points: ['Rules by salary, grade, headcount, department or cost center', 'Late approvals are passed on instead of forgotten', 'A rejected request can be changed and submitted again'], scene: RequestScene, fold: 'bg-mint' },
   { title: 'Publish the job', text: 'The approved position becomes a job on your careers page. Each place you share it gets its own link, so you see where people come from.', points: ['Start from a drafted description instead of a blank page', 'Save it as a draft and publish when you are ready', 'Choose the job boards it should go to'], scene: PublishScene, fold: 'bg-green' },
   { title: 'Receive applications', text: 'People apply without an account. Their resume fills in the form, and you decide which questions it asks.', points: ['Reads PDF, Word and text files', 'Required questions, choices, dates and more, per job', 'The same person applying again does not become a second record'], scene: ApplyScene, fold: 'bg-forest' },
   { title: 'Compare and choose', text: 'Every applicant is compared with what the job asks for. The score helps you decide where to start; moving or rejecting someone is always up to your team.', points: ['See what speaks for someone and what is missing', 'Notes and the full history sit next to the application', 'Candidates get an email when something changes'], scene: ChooseScene, fold: 'bg-mint' },

@@ -1,5 +1,5 @@
 import { CampaignsService } from '../../src/campaigns/campaigns.service';
-import { WorkeraEmailService } from '../../src/email/workera-email.service';
+import { EmailService } from '../../src/email/email.service';
 import { bearer, Harness, startHarness } from './harness';
 
 const text = (value: string) => ({
@@ -29,7 +29,7 @@ describe('campaigns, analytics, search and privacy', () => {
 
   beforeAll(async () => {
     h = await startHarness();
-    const email = h.app.get(WorkeraEmailService);
+    const email = h.app.get(EmailService);
     jest.spyOn(email, 'isReady').mockImplementation(() => ready);
     const accept = async (options: any) => {
       if (options.to === failFor) return { success: false, error: 'mailbox full' };
@@ -144,7 +144,7 @@ describe('campaigns, analytics, search and privacy', () => {
 
     it('stops while paused and continues without repeats', async () => {
       const { id } = await create();
-      const email = h.app.get(WorkeraEmailService);
+      const email = h.app.get(EmailService);
       const first = sent;
       (email.sendOnce as jest.Mock).mockImplementationOnce(async (options: any) => {
         first.push(options);
@@ -161,7 +161,7 @@ describe('campaigns, analytics, search and privacy', () => {
 
     it('waits while the provider cannot be reached, and can still be stopped', async () => {
       const { id } = await create();
-      const sendOnce = h.app.get(WorkeraEmailService).sendOnce as jest.Mock;
+      const sendOnce = h.app.get(EmailService).sendOnce as jest.Mock;
       const keys: string[] = [];
       sendOnce.mockImplementationOnce(async (_: any, key: string) => {
         keys.push(key);

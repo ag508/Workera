@@ -46,7 +46,7 @@ const { AppModule } = require('../../src/app.module');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { configureApp } = require('../../src/app.setup');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { WorkeraEmailService } = require('../../src/email/workera-email.service');
+const { EmailService } = require('../../src/email/email.service');
 
 export interface Harness {
   app: NestExpressApplication;
@@ -87,7 +87,7 @@ export async function startHarness(): Promise<Harness> {
 
   const codes = new Map<string, string>();
   jest
-    .spyOn(app.get(WorkeraEmailService) as any, 'sendOTP')
+    .spyOn(app.get(EmailService) as any, 'sendOTP')
     .mockImplementation(async (...args: any[]) => {
       codes.set(String(args[0]).toLowerCase(), args[2]);
       return { success: true };
@@ -95,7 +95,7 @@ export async function startHarness(): Promise<Harness> {
 
   const invitations = new Map<string, string>();
   jest
-    .spyOn(app.get(WorkeraEmailService) as any, 'sendInvitation')
+    .spyOn(app.get(EmailService) as any, 'sendInvitation')
     .mockImplementation(async (...args: any[]) => {
       invitations.set(String(args[0]).toLowerCase(), args[1].inviteUrl.split('#')[1]);
       return { success: true };

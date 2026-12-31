@@ -4,6 +4,7 @@ import { AppModule } from './app.module';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Logger } from '@nestjs/common';
 import { configureApp } from './app.setup';
+import { PRODUCT } from './common/brand';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -21,7 +22,7 @@ async function bootstrap() {
 
   const port = parseInt(process.env.PORT || '3001', 10);
   await app.listen(port, '0.0.0.0');
-  logger.log(`Workera Backend API running on http://localhost:${port}`);
+  logger.log(`${PRODUCT} Backend API running on http://localhost:${port}`);
 }
 
 bootstrap().catch((err) => {

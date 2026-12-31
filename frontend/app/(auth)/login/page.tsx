@@ -7,6 +7,7 @@ import { Form, Input, Notice } from '@/components/ui/form';
 import { session } from '@/lib/api/client';
 import { team } from '@/lib/api/team';
 import { safeNext } from '@/lib/session';
+import { PRODUCT } from '@/lib/company';
 
 const demo = { email: process.env.NEXT_PUBLIC_DEMO_EMAIL, password: process.env.NEXT_PUBLIC_DEMO_PASSWORD };
 
@@ -31,7 +32,7 @@ export default function LoginPage() {
         <Input label="Work email" name="email" type="email" autoComplete="email" defaultValue={demo.email} autoFocus />
         <Input label="Password" name="password" type="password" autoComplete="current-password" defaultValue={demo.password} />
       </Form>
-      <p className="mt-8 border-t border-line pt-5 text-slate">New to Workera? <Link href="/register" className={textLink}>Create a company account</Link></p>
+      <p className="mt-8 border-t border-line pt-5 text-slate">New to {PRODUCT}? <Link href="/register" className={textLink}>Create a company account</Link></p>
     </>
   );
 }
